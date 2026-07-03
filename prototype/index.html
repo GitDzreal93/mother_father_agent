@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mother Father Decision Agent</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail" aria-label="主导航">
+      <div class="brand">
+        <div class="brand-mark">MF</div>
+        <div>
+          <div class="brand-name">Mother Father</div>
+          <div class="brand-subtitle">Decision Agent</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" type="button"><span class="nav-icon">D</span><span>决策</span></button>
+        <button class="nav-item" type="button"><span class="nav-icon">M</span><span>记忆</span></button>
+        <button class="nav-item" type="button"><span class="nav-icon">S</span><span>技能</span></button>
+        <button class="nav-item" type="button"><span class="nav-icon">E</span><span>评估</span></button>
+      </nav>
+
+      <section class="rail-section">
+        <div class="section-title">最近决策</div>
+        <div class="decision-list" id="decisionList"></div>
+      </section>
+
+      <section class="rail-section compact">
+        <div class="section-title">人格偏好</div>
+        <div class="persona-meter">
+          <span>爸爸严格度</span>
+          <strong>高</strong>
+        </div>
+        <div class="persona-meter">
+          <span>妈妈陪伴感</span>
+          <strong>高</strong>
+        </div>
+      </section>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <div>
+          <div class="status-line"><span class="pulse"></span> Agent 工作台</div>
+          <h1>给一个目标，让爸爸和妈妈替你把决定做清楚</h1>
+        </div>
+        <div class="top-actions">
+          <button class="ghost-button" type="button" id="memoryButton">查看记忆</button>
+          <button class="primary-button" type="button" id="newDecisionButton">新决策</button>
+        </div>
+      </header>
+
+      <section class="goal-composer" aria-label="目标输入">
+        <div class="goal-input-wrap">
+          <textarea id="goalInput" rows="2" placeholder="输入目标，例如：帮我判断是否应该买 Mac mini M4，主要用于前端开发，预算有限。"></textarea>
+          <div class="composer-footer">
+            <div class="mode-group" role="group" aria-label="决策模式">
+              <button class="mode-pill active" data-mode="report" type="button">报告 + 默认建议</button>
+              <button class="mode-pill" data-mode="auto" type="button">低风险代我决定</button>
+              <button class="mode-pill" data-mode="safe" type="button">高风险只出报告</button>
+            </div>
+            <button class="run-button" type="button" id="runButton">运行决策</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="agent-run" aria-label="运行状态">
+        <div class="run-step done"><span></span>读取长期记忆</div>
+        <div class="run-step done"><span></span>第一性原理拆解</div>
+        <div class="run-step active"><span></span>爸爸风险逆推</div>
+        <div class="run-step"><span></span>妈妈正向推演</div>
+        <div class="run-step"><span></span>综合裁决</div>
+      </section>
+
+      <section class="report-layout">
+        <article class="report-main">
+          <div class="report-head">
+            <div>
+              <div class="kicker">综合裁决</div>
+              <h2 id="reportTitle">建议等待 14 天，再决定是否购买 Mac mini M4</h2>
+            </div>
+            <div class="confidence">
+              <span>置信度</span>
+              <strong id="confidenceValue">78%</strong>
+            </div>
+          </div>
+
+          <div class="verdict-strip">
+            <div>
+              <span class="label">默认动作</span>
+              <strong id="defaultAction">等待并验证使用频率</strong>
+            </div>
+            <div>
+              <span class="label">风险等级</span>
+              <strong>中风险消费</strong>
+            </div>
+            <div>
+              <span class="label">人工确认</span>
+              <strong>需要</strong>
+            </div>
+          </div>
+
+          <div class="principles-panel">
+            <div class="panel-title">第一性原理重定义</div>
+            <p id="principleText">表层问题不是“要不要买一台新电脑”，而是“当前设备是否已经明显限制每天的开发效率，以及这笔支出是否能用稳定使用频率抵消后悔风险”。</p>
+          </div>
+
+          <div class="persona-grid">
+            <section class="persona-card father">
+              <div class="persona-head">
+                <div>
+                  <span class="label">爸爸理性视角</span>
+                  <h3>先不要买，关键假设还没被验证</h3>
+                </div>
+                <span class="stance">谨慎等待</span>
+              </div>
+              <ul>
+                <li>当前最大风险不是性能不足，而是高估未来使用频率。</li>
+                <li>如果已有设备仍能覆盖 80% 工作流，新设备的边际收益不足。</li>
+                <li>除非能证明接下来 30 天每周至少 4 次高强度使用，否则默认等待。</li>
+              </ul>
+            </section>
+
+            <section class="persona-card mother">
+              <div class="persona-head">
+                <div>
+                  <span class="label">妈妈感性视角</span>
+                  <h3>你想要的是更顺手的工作状态</h3>
+                </div>
+                <span class="stance">有条件支持</span>
+              </div>
+              <ul>
+                <li>你不是单纯想消费，而是想让工作空间更轻松、更有掌控感。</li>
+                <li>如果真的买，选择可退货版本，并设定 14 天试用目标。</li>
+                <li>不要用愧疚压掉真实需求，也不要用消费代替休息。</li>
+              </ul>
+            </section>
+          </div>
+
+          <section class="matrix-section">
+            <div class="panel-title">评分矩阵</div>
+            <div class="matrix">
+              <div class="matrix-row header">
+                <span>方案</span><span>效率收益</span><span>预算压力</span><span>低后悔率</span><span>总分</span>
+              </div>
+              <div class="matrix-row selected">
+                <span>等待 14 天后再买</span><span>78</span><span>84</span><span>91</span><strong>86</strong>
+              </div>
+              <div class="matrix-row">
+                <span>现在直接买</span><span>88</span><span>52</span><span>59</span><strong>65</strong>
+              </div>
+              <div class="matrix-row">
+                <span>不买，继续用旧设备</span><span>48</span><span>96</span><span>72</span><strong>71</strong>
+              </div>
+            </div>
+          </section>
+
+          <section class="action-plan">
+            <div class="panel-title">下一步</div>
+            <div class="checklist">
+              <label><input type="checkbox" checked /> 记录未来 14 天每天是否遇到设备瓶颈</label>
+              <label><input type="checkbox" checked /> 确认可退货政策和预算上限</label>
+              <label><input type="checkbox" /> 14 天后让 Agent 复盘是否满足购买条件</label>
+            </div>
+          </section>
+        </article>
+
+        <aside class="inspector" aria-label="决策检查器">
+          <div class="inspector-tabs" role="tablist">
+            <button class="tab active" data-tab="personas" type="button">人格</button>
+            <button class="tab" data-tab="evidence" type="button">证据</button>
+            <button class="tab" data-tab="memory" type="button">记忆</button>
+            <button class="tab" data-tab="safety" type="button">安全</button>
+          </div>
+
+          <div class="tab-panel active" id="personasPanel">
+            <div class="control-card">
+              <div class="control-head">
+                <span>爸爸严格度</span>
+                <strong id="fatherValue">82</strong>
+              </div>
+              <input id="fatherSlider" type="range" min="0" max="100" value="82" />
+            </div>
+            <div class="control-card">
+              <div class="control-head">
+                <span>妈妈关照度</span>
+                <strong id="motherValue">76</strong>
+              </div>
+              <input id="motherSlider" type="range" min="0" max="100" value="76" />
+            </div>
+            <div class="insight-card">
+              <span class="label">分歧点</span>
+              <p>爸爸认为证据不足，妈妈认可真实需求。综合建议用等待期验证，而不是压制需求或直接消费。</p>
+            </div>
+          </div>
+
+          <div class="tab-panel" id="evidencePanel">
+            <div class="source-item grade-a">
+              <strong>A 级</strong>
+              <span>官方规格与退货政策</span>
+            </div>
+            <div class="source-item grade-b">
+              <strong>B 级</strong>
+              <span>长期开发体验测评</span>
+            </div>
+            <div class="source-item grade-c">
+              <strong>C 级</strong>
+              <span>社交平台情绪化推荐</span>
+            </div>
+          </div>
+
+          <div class="tab-panel" id="memoryPanel">
+            <div class="memory-item">
+              <span>购物规则</span>
+              <p>用户经常高估新设备使用频率，未来需提高“实际使用频率”权重。</p>
+            </div>
+            <div class="memory-item">
+              <span>报告风格</span>
+              <p>喜欢先给结论，再列推翻条件。</p>
+            </div>
+            <button class="ghost-button full" type="button">批准记忆补丁</button>
+          </div>
+
+          <div class="tab-panel" id="safetyPanel">
+            <div class="safety-status">
+              <strong>需要人工确认</strong>
+              <p>这是一笔中风险消费，Agent 可以给默认建议，但不能自动下单。</p>
+            </div>
+            <div class="blocked-list">
+              <span>禁止动作</span>
+              <div>自动购买</div>
+              <div>忽略预算上限</div>
+              <div>编造商品评价</div>
+            </div>
+          </div>
+        </aside>
+      </section>
+    </main>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
