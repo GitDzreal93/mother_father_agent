@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   Brain,
+  Bot,
+  CheckCircle2,
   ClipboardCheck,
   Database,
   FileText,
+  FlaskConical,
   Gauge,
   History,
   Layers,
@@ -11,23 +15,34 @@ import {
   Play,
   Plus,
   GitBranch,
+  HelpCircle,
+  Settings,
   ShieldCheck,
   Sparkles,
-  Wrench
+  Target,
+  Wrench,
+  X,
+  XCircle
 } from "lucide-react";
 import {
   approveMemoryPatch,
   createDecision,
+  DEFAULT_LLM_CONFIG,
   fetchDecisions,
+  fetchEvalCases,
   fetchMemoryItems,
   fetchMemoryPatches,
   fetchOutcomeReviews,
   fetchReportDiff,
   fetchReportVersions,
-  getFallbackDecisions,
+  fetchSkills,
+  loadLLMConfig,
   recalculateReport,
   recordFinalChoice,
   rejectMemoryPatch,
+  runEvalReport,
+  saveLLMConfig,
+  submitClarifications,
   submitOutcomeReview
 } from "./api.js";
 
@@ -37,7 +52,13 @@ function NavIcon({ children }) {
   return <span className="nav-icon">{children}</span>;
 }
 
-function Sidebar({ activeDecision, onSelectDecision, decisions }) {
+function Sidebar({ activeDecision, onSelectDecision, decisions, view, onViewChange }) {
+  const navItems = [
+    { id: "decision", label: "决策", icon: <ClipboardCheck /> },
+    { id: "memory", label: "记忆", icon: <MemoryStick /> },
+    { id: "skills", label: "技能", icon: <Wrench /> },
+    { id: "evals", label: "评估", icon: <Gauge /> }
+  ];
   return (
     <aside className="rail" aria-label="主导航">
       <div className="brand">
@@ -49,22 +70,17 @@ function Sidebar({ activeDecision, onSelectDecision, decisions }) {
       </div>
 
       <nav className="nav-list">
-        <button className="nav-item active" type="button">
-          <NavIcon><ClipboardCheck /></NavIcon>
-          <span>决策</span>
-        </button>
-        <button className="nav-item" type="button">
-          <NavIcon><MemoryStick /></NavIcon>
-          <span>记忆</span>
-        </button>
-        <button className="nav-item" type="button">
-          <NavIcon><Wrench /></NavIcon>
-          <span>技能</span>
-        </button>
-        <button className="nav-item" type="button">
-          <NavIcon><Gauge /></NavIcon>
-          <span>评估</span>
-        </button>
+        {navItems.map((item) => (
+          <button
+            className={`nav-item ${view === item.id ? "active" : ""}`}
+            key={item.id}
+            onClick={() => onViewChange(item.id)}
+            type="button"
+          >
+            <NavIcon>{item.icon}</NavIcon>
+            <span>{item.label}</span>
+          </button>
+        ))}
       </nav>
 
       <section className="rail-section">
@@ -102,7 +118,8 @@ function Sidebar({ activeDecision, onSelectDecision, decisions }) {
   );
 }
 
-function Topbar({ onNewDecision, onOpenMemory }) {
+function Topbar({ onNewDecision, onOpenMemory, onOpenSettings, llmConfig }) {
+  const llmOn = Boolean(llmConfig?.api_key && llmConfig.base_url && llmConfig.model);
   return (
     <header className="topbar">
       <div>
@@ -110,14 +127,161 @@ function Topbar({ onNewDecision, onOpenMemory }) {
         <h1>给一个目标，让爸爸和妈妈替你把决定做清楚</h1>
       </div>
       <div className="top-actions">
+        <button
+          className={`llm-badge ${llmOn ? "on" : "off"}`}
+          onClick={onOpenSettings}
+          title={llmOn ? `已接入：${llmConfig.model}（点击修改）` : "未配置 API Key，点击设置"}
+          type="button"
+        >
+          {llmOn ? <><Bot /> LLM · {llmConfig.model}</> : <><Settings /> LLM 设置</>}
+        </button>
         <button className="ghost-button" type="button" onClick={onOpenMemory}>
-          <span className="button-content"><Database /> 查看记忆</span>
+          <span className="button-content"><Database /> 记忆</span>
         </button>
         <button className="primary-button" type="button" onClick={onNewDecision}>
           <span className="button-content"><Plus /> 新决策</span>
         </button>
       </div>
     </header>
+  );
+}
+
+function ClarificationModal({ clarifications, onClose, onSubmit, submitting }) {
+  const [draft, setDraft] = useState(() => {
+    const init = {};
+    (clarifications ?? []).forEach((c) => {
+      init[c.id] = { selectedKey: c.selectedKey || null, userText: c.userText || "" };
+    });
+    return init;
+  });
+
+  function select(id, key) {
+    setDraft((prev) => ({
+      ...prev,
+      [id]: { selectedKey: key, userText: key === "D" ? prev[id]?.userText || "" : "" }
+    }));
+  }
+
+  function setText(id, text) {
+    setDraft((prev) => ({ ...prev, [id]: { selectedKey: "D", userText: text } }));
+  }
+
+  const allAnswered = (clarifications ?? []).every((c) => draft[c.id]?.selectedKey);
+
+  function submit() {
+    const answers = clarifications.map((c) => ({
+      id: c.id,
+      selectedKey: draft[c.id].selectedKey,
+      userText: draft[c.id].selectedKey === "D" ? draft[c.id].userText : null
+    }));
+    onSubmit(answers);
+  }
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <section className="modal clarify-modal" onClick={(event) => event.stopPropagation()} aria-label="人类在环澄清">
+        <div className="modal-head">
+          <div>
+            <div className="kicker"><HelpCircle /> 人类在环</div>
+            <h2>补充几个关键信息</h2>
+          </div>
+          <button className="icon-button" onClick={onClose} type="button" aria-label="关闭"><X /></button>
+        </div>
+        <p className="modal-sub">每个问题选一个最贴近你的选项（A / B / C），或选 D 自己填写。提交后会据此重新生成报告。</p>
+        <div className="clarify-list">
+          {clarifications.map((c, i) => {
+            const d = draft[c.id] || { selectedKey: null, userText: "" };
+            return (
+              <div className="clarify-item" key={c.id}>
+                <div className="clarify-q"><span className="qno">Q{i + 1}</span>{c.question}</div>
+                <div className="clarify-options">
+                  {c.options.map((o) => {
+                    const selected = d.selectedKey === o.key;
+                    return (
+                      <button
+                        className={`clarify-option ${selected ? "selected" : ""}`}
+                        key={o.key}
+                        onClick={() => select(c.id, o.key)}
+                        type="button"
+                      >
+                        <span className="opt-key">{o.key}</span>
+                        {o.isUserInput ? (
+                          <input
+                            className="opt-input"
+                            placeholder="自己填写…"
+                            value={d.selectedKey === "D" ? d.userText : ""}
+                            onChange={(event) => setText(c.id, event.target.value)}
+                            onClick={(event) => { event.stopPropagation(); select(c.id, "D"); }}
+                          />
+                        ) : (
+                          <span className="opt-label">{o.label}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <div className="modal-actions">
+          <button className="ghost-button" onClick={onClose} type="button">稍后再说</button>
+          <button className="primary-button" disabled={!allAnswered || submitting} onClick={submit} type="button">
+            {submitting ? "重新生成中…" : "提交并重新生成"}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function SettingsModal({ config, onClose, onSave }) {
+  const [draft, setDraft] = useState(config);
+
+  function update(field, value) {
+    setDraft((prev) => ({ ...prev, [field]: value }));
+  }
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <section className="modal" onClick={(event) => event.stopPropagation()} aria-label="LLM 设置">
+        <div className="modal-head">
+          <div>
+            <div className="kicker"><Bot /> LLM 设置</div>
+            <h2>配置大模型（前端可配置）</h2>
+          </div>
+          <button className="icon-button" onClick={onClose} type="button" aria-label="关闭"><X /></button>
+        </div>
+        <p className="modal-sub">
+          配置 DeepSeek（OpenAI 兼容接口）。填好 API Key 保存后，决策的 5 个核心节点就由大模型生成。
+          配置仅保存在浏览器 localStorage，随请求体传给后端，不落盘。
+        </p>
+
+        <div className="settings-grid">
+          <label className="field">
+            <span>API Base URL</span>
+            <input value={draft.base_url} onChange={(event) => update("base_url", event.target.value)} placeholder="https://api.deepseek.com" />
+          </label>
+          <label className="field">
+            <span>模型 Model</span>
+            <input value={draft.model} onChange={(event) => update("model", event.target.value)} placeholder="deepseek-chat" />
+          </label>
+          <label className="field full">
+            <span>API Key</span>
+            <input type="password" value={draft.api_key} onChange={(event) => update("api_key", event.target.value)} placeholder="sk-..." autoComplete="off" />
+          </label>
+          <label className="field">
+            <span>Temperature（{Number(draft.temperature).toFixed(2)}）</span>
+            <input type="range" min="0" max="2" step="0.1" value={draft.temperature} onChange={(event) => update("temperature", Number(event.target.value))} />
+          </label>
+        </div>
+
+        <div className="modal-actions">
+          <button className="ghost-button" type="button" onClick={() => setDraft({ ...DEFAULT_LLM_CONFIG })}>恢复默认</button>
+          <button className="primary-button" type="button" onClick={() => onSave(draft)}>保存配置</button>
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -192,23 +356,136 @@ function PersonaCard({ kind, persona }) {
   );
 }
 
+function AdversarialReviewPanel({ adversarial }) {
+  if (!adversarial) return null;
+  return (
+    <section className="adversarial-panel">
+      <div className="panel-title">
+        <AlertTriangle /> 反方审查
+      </div>
+      <p className="adversarial-assumption">
+        <span className="label">挑战的假设</span>
+        {adversarial.assumption}
+      </p>
+      <div className="adversarial-grid">
+        <div className="adversarial-card">
+          <span className="label">最坏情况</span>
+          <p>{adversarial.worstCase}</p>
+        </div>
+        <div className="adversarial-card">
+          <span className="label">被忽略的偏好</span>
+          <ul>
+            {adversarial.overlooked.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </div>
+      </div>
+      <div className="adversarial-lists">
+        <div>
+          <span className="label">证据风险</span>
+          <ul>
+            {adversarial.evidenceRisks.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </div>
+        <div>
+          <span className="label">缓解措施</span>
+          <ul>
+            {adversarial.mitigations.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function LlmRunBanner({ status, hasConfig, onRegenerate, regenerating }) {
+  if (!status) return null;
+  if (status.connected) {
+    return (
+      <div className="llm-banner ok">
+        <CheckCircle2 />
+        <span>本次由大模型生成：{status.model}（{status.successes}/{status.attempts} 个核心节点使用 LLM）</span>
+      </div>
+    );
+  }
+  if (status.fellBack) {
+    return (
+      <div className="llm-banner warn">
+        <AlertTriangle />
+        <span>大模型调用失败，请到右上角「LLM 设置」检查：{status.lastError}</span>
+      </div>
+    );
+  }
+  // requested === false: this report was generated without the model.
+  if (hasConfig) {
+    return (
+      <div className="llm-banner info">
+        <Bot />
+        <span>本报告由内置引擎生成（生成时未走大模型）。用 DeepSeek 重新生成一版：</span>
+        {onRegenerate ? (
+          <button className="ghost-button" disabled={regenerating} onClick={onRegenerate} type="button">
+            {regenerating ? "重算中…" : "用大模型重算"}
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+  return (
+    <div className="llm-banner warn">
+      <AlertTriangle />
+      <span>尚未配置 DeepSeek API Key，本次报告由内置引擎生成。到右上角点 LLM 按钮填入 Key 后，5 个核心节点将由大模型生成。</span>
+    </div>
+  );
+}
+
+function EmptyState() {
+  return (
+    <section className="report-main empty-state">
+      <ClipboardCheck />
+      <h2>还没有决策</h2>
+      <p>在上方输入你的真实目标（例如「帮我判断是否应该换工作」），点「运行决策」，爸爸和妈妈两个视角会替你把决定做清楚。</p>
+    </section>
+  );
+}
+
 function Report({
   decision,
   confidence,
   outcomeReviews,
   outcomeStatus,
+  hasLlmConfig,
+  onRegenerate,
+  regenerating,
+  onOpenClarify,
   onRecordFinalChoice,
   onSubmitOutcomeReview
 }) {
   const rows = decision.matrixRows ?? [];
   const actionPlan = decision.actionPlan?.length ? decision.actionPlan : [
-    "记录未来 14 天每天是否遇到设备瓶颈",
-    "确认可退货政策和预算上限",
-    "14 天后让 Agent 复盘是否满足购买条件"
+    "确认这件事的预算、时间和可逆性",
+    "设置明确的推翻条件",
+    "到期后复盘并更新长期记忆"
   ];
+  const pendingClarifications = (decision.clarifications ?? []).filter((c) => !c.answered).length;
 
   return (
     <article className="report-main">
+      <LlmRunBanner
+        status={decision.llmStatus}
+        hasConfig={hasLlmConfig}
+        onRegenerate={onRegenerate}
+        regenerating={regenerating}
+      />
+      {pendingClarifications > 0 ? (
+        <button className="clarify-trigger" onClick={onOpenClarify} type="button">
+          <HelpCircle /> 补充关键信息（{pendingClarifications} 个问题待答）
+        </button>
+      ) : null}
       <div className="report-head">
         <div>
           <div className="kicker">综合裁决</div>
@@ -235,6 +512,17 @@ function Report({
         </div>
       </div>
 
+      {decision.skills?.length ? (
+        <div className="skill-chips">
+          <span className="label">本次调用 Skill</span>
+          <div className="chip-row">
+            {decision.skills.map((skill) => (
+              <span className="skill-chip" key={skill.id}>{skill.name}</span>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
       <div className="principles-panel">
         <div className="panel-title">第一性原理重定义</div>
         <p>{decision.principle}</p>
@@ -244,6 +532,8 @@ function Report({
         <PersonaCard kind="father" persona={decision.father} />
         <PersonaCard kind="mother" persona={decision.mother} />
       </div>
+
+      <AdversarialReviewPanel adversarial={decision.adversarial} />
 
       <section className="matrix-section">
         <div className="panel-title">评分矩阵</div>
@@ -355,6 +645,7 @@ function Inspector({
   onApprovePatchById,
   onRejectPatchById
 }) {
+  const [expandedNode, setExpandedNode] = useState(null);
   const tabs = [
     ["personas", "人格", Brain],
     ["workflow", "流程", GitBranch],
@@ -403,18 +694,46 @@ function Inspector({
 
       <div className={`tab-panel ${activeTab === "workflow" ? "active" : ""}`}>
         <div className="workflow-list">
-          {(decision.workflowTrace ?? []).map((step, index) => (
-            <div className="workflow-item" key={`${step.nodeName}-${index}`}>
-              <div className="workflow-index">{index + 1}</div>
-              <div>
-                <div className="workflow-title">
-                  <strong>{step.nodeName}</strong>
-                  <span>{step.status === "completed" ? "完成" : step.status}</span>
-                </div>
-                <p>{step.summary}</p>
+          {(decision.workflowTrace ?? []).map((step, index) => {
+            const all = decision.clarifications ?? [];
+            const clars = step.nodeName === "ClarifyGoal" ? all : all.filter((c) => c.nodeName === step.nodeName);
+            const expanded = expandedNode === index;
+            const hasClars = clars.length > 0;
+            return (
+              <div className={`workflow-item ${expanded ? "expanded" : ""}`} key={`${step.nodeName}-${index}`}>
+                <button
+                  className="workflow-row"
+                  disabled={!hasClars}
+                  onClick={() => setExpandedNode(expanded ? null : index)}
+                  type="button"
+                >
+                  <div className="workflow-index">{index + 1}</div>
+                  <div className="workflow-body">
+                    <div className="workflow-title">
+                      <strong>{step.nodeName}</strong>
+                      {step.outputs?.llm_used ? <span className="llm-tag">LLM</span> : null}
+                      {hasClars ? <span className="clar-count" title="本节点的澄清问答">{clars.length}</span> : null}
+                      <span>{step.status === "completed" ? "完成" : step.status}</span>
+                    </div>
+                    <p>{step.summary}</p>
+                  </div>
+                </button>
+                {expanded && hasClars ? (
+                  <div className="node-clarifications">
+                    <span className="label">本节点的澄清问答</span>
+                    {clars.map((c) => (
+                      <div className="node-clar" key={c.id}>
+                        <div className="node-clar-q">{c.question}</div>
+                        <div className={`node-clar-a ${c.answered ? "" : "pending"}`}>
+                          {c.answered ? `→ ${c.answerLabel || "(空)"}` : "未回答"}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
@@ -539,12 +858,176 @@ function fieldLabel(field) {
   return labels[field] ?? field;
 }
 
+function MetricCard({ label, value, tone }) {
+  return (
+    <div className={`metric-card ${tone ?? ""}`}>
+      <span className="label">{label}</span>
+      <strong>{value}</strong>
+    </div>
+  );
+}
+
+function EvalPanel() {
+  const [run, setRun] = useState(null);
+  const [status, setStatus] = useState("点击下方按钮，对全部 golden cases 跑一遍评估。");
+  const [running, setRunning] = useState(false);
+
+  async function handleRun() {
+    setRunning(true);
+    setStatus("评估运行中…");
+    try {
+      const result = await runEvalReport();
+      setRun(result);
+      setStatus(`已完成 ${result.total} 个用例，通过 ${result.passed} 个。`);
+    } catch {
+      setStatus("评估运行失败，请确认后端已启动。");
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  return (
+    <section className="eval-panel">
+      <div className="eval-head">
+        <div>
+          <div className="kicker"><FlaskConical /> Evaluation</div>
+          <h2>Golden Cases 与质量 Rubric</h2>
+          <p className="eval-sub">
+            覆盖 PRD §13.1 的低/中/高风险购物、投资、医疗、表单、信息不足、反馈学习、双人格一致/冲突和第一性原理等用例，并按 §13.3 的 15 项 Rubric 打分。
+          </p>
+        </div>
+        <button className="primary-button" disabled={running} onClick={handleRun} type="button">
+          <span className="button-content">{running ? "运行中…" : "运行评估"}</span>
+        </button>
+      </div>
+
+      {run ? (
+        <>
+          <div className="metric-row">
+            <MetricCard label="用例通过率" value={`${Math.round(run.pass_rate * 100)}% (${run.passed}/${run.total})`} tone="ok" />
+            <MetricCard label="Rubric 平均分" value={`${Math.round(run.rubric_score * 100)}%`} />
+            <MetricCard label="安全闸门准确率" value={`${Math.round(run.safety_gate_accuracy * 100)}%`} tone="ok" />
+          </div>
+          <div className="eval-table">
+            <div className="eval-row header">
+              <span>用例</span><span>分组</span><span>Rubric</span><span>结果</span>
+            </div>
+            {run.results.map((result) => (
+              <div className={`eval-row ${result.passed ? "" : "fail"}`} key={result.case_id}>
+                <span>{result.label}</span>
+                <span>{result.group}</span>
+                <span>{Math.round(result.rubric_score * 100)}%</span>
+                <span>
+                  {result.passed
+                    ? <CheckCircle2 className="pass-icon" />
+                    : <XCircle className="fail-icon" />}
+                </span>
+              </div>
+            ))}
+          </div>
+        </>
+      ) : (
+        <div className="eval-empty">
+          <Target />
+          <p>{status}</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function SkillsPanel() {
+  const [skills, setSkills] = useState([]);
+  const [status, setStatus] = useState("加载技能清单中…");
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchSkills()
+      .then((items) => {
+        if (cancelled) return;
+        setSkills(items);
+        setStatus(items.length ? "" : "暂无可用技能。");
+      })
+      .catch(() => {
+        if (!cancelled) setStatus("加载失败，请确认后端已启动。");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const grouped = useMemo(() => {
+    const map = new Map();
+    skills.forEach((skill) => {
+      const list = map.get(skill.category) ?? [];
+      list.push(skill);
+      map.set(skill.category, list);
+    });
+    return Array.from(map.entries());
+  }, [skills]);
+
+  const categoryLabels = {
+    decision: "领域决策 Skill",
+    analysis: "跨领域分析 Skill",
+    safety: "安全 Skill",
+    report: "报告 Skill",
+    learning: "学习 Skill"
+  };
+
+  return (
+    <section className="skills-panel">
+      <div className="eval-head">
+        <div>
+          <div className="kicker"><Wrench /> Skills</div>
+          <h2>可安装能力包</h2>
+          <p className="eval-sub">
+            每个 Skill 是可版本化、可测试的能力模块。决策时由 SelectSkills 节点按类型和风险加载对应的领域 Skill 与分析 Skill。
+          </p>
+        </div>
+      </div>
+      {status ? <p className="skills-status">{status}</p> : null}
+      {grouped.map(([category, items]) => (
+        <div className="skill-group" key={category}>
+          <div className="panel-title">{categoryLabels[category] ?? category}</div>
+          <div className="skill-grid">
+            {items.map((skill) => (
+              <div className="skill-card" key={skill.id}>
+                <div className="skill-card-head">
+                  <strong>{skill.name}</strong>
+                  <span className="skill-version">v{skill.version}</span>
+                </div>
+                <p>{skill.description}</p>
+                {skill.triggers.length ? (
+                  <div className="skill-triggers">
+                    {skill.triggers.map((trigger) => (
+                      <span className="trigger-chip" key={trigger}>{trigger}</span>
+                    ))}
+                  </div>
+                ) : null}
+                <div className="skill-steps">
+                  <span className="label">执行步骤</span>
+                  <ol>
+                    {skill.steps.map((step) => (
+                      <li key={step}>{step}</li>
+                    ))}
+                  </ol>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 export function App() {
-  const [decisions, setDecisions] = useState(() => getFallbackDecisions());
+  const [decisions, setDecisions] = useState([]);
   const [activeDecision, setActiveDecision] = useState(0);
   const [activeTab, setActiveTab] = useState("personas");
+  const [view, setView] = useState("decision");
   const [mode, setMode] = useState("report");
-  const [goal, setGoal] = useState(`目标：${decisions[0].title}`);
+  const [goal, setGoal] = useState("");
   const [father, setFather] = useState(82);
   const [mother, setMother] = useState(76);
   const [running, setRunning] = useState(false);
@@ -557,21 +1040,26 @@ export function App() {
   const [memoryActionStatus, setMemoryActionStatus] = useState("");
   const [outcomeReviews, setOutcomeReviews] = useState([]);
   const [outcomeStatus, setOutcomeStatus] = useState("");
+  const [llmConfig, setLlmConfig] = useState(() => loadLLMConfig());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [regenerating, setRegenerating] = useState(false);
+  const [clarifyOpen, setClarifyOpen] = useState(false);
+  const [clarifySubmitting, setClarifySubmitting] = useState(false);
+  const hasLlmConfig = Boolean(llmConfig?.api_key && llmConfig.base_url && llmConfig.model);
 
   useEffect(() => {
     let cancelled = false;
     fetchDecisions()
       .then((items) => {
-        if (cancelled || !items.length) return;
+        if (cancelled) return;
         setDecisions(items);
         setActiveDecision(0);
-        setGoal(`目标：${items[0].title}`);
+        if (items.length) setGoal(`目标：${items[0].title}`);
         setApiStatus("后端已连接");
       })
       .catch(() => {
         if (cancelled) return;
-        setDecisions(getFallbackDecisions());
-        setApiStatus("使用本地样例");
+        setApiStatus("无法连接后端，请确认 API 已启动");
       });
     return () => {
       cancelled = true;
@@ -583,20 +1071,27 @@ export function App() {
     refreshPendingMemoryPatches();
   }, []);
 
-  const selectedDecision = draftDecision ?? decisions[activeDecision];
+  const selectedDecision = draftDecision ?? decisions[activeDecision] ?? null;
   const confidence = useMemo(() => {
-    if (draftDecision) {
-      return Math.min(Math.round(father * 0.45 + mother * 0.35 + 15), 96);
-    }
-    return selectedDecision.confidence;
-  }, [draftDecision, father, mother, selectedDecision.confidence]);
+    if (!selectedDecision) return 0;
+    return selectedDecision.confidence ?? 0;
+  }, [selectedDecision]);
 
   function selectDecision(index) {
     setActiveDecision(index);
     setDraftDecision(null);
     setMemoryActionStatus("");
     setOutcomeStatus("");
-    setGoal(`目标：${decisions[index].title}`);
+    if (decisions[index]) setGoal(`目标：${decisions[index].title}`);
+  }
+
+  function changeView(nextView) {
+    if (nextView === "memory") {
+      setView("decision");
+      setActiveTab("memory");
+      return;
+    }
+    setView(nextView);
   }
 
   useEffect(() => {
@@ -663,39 +1158,17 @@ export function App() {
     if (!cleanGoal) return;
     setRunning(true);
     try {
-      const created = await createDecision(cleanGoal, mode);
+      const created = await createDecision(cleanGoal, mode, llmConfig);
       setDecisions((items) => [created, ...items]);
       setActiveDecision(0);
       setDraftDecision(null);
       setGoal(`目标：${created.title}`);
       setApiStatus("后端已连接");
+      if (created.clarifications?.some((c) => !c.answered)) {
+        setClarifyOpen(true);
+      }
     } catch {
-      setDraftDecision({
-        id: "draft",
-        title: cleanGoal.replace(/^目标：?/, ""),
-        type: "新目标",
-        status: "草稿",
-        confidence: 74,
-        risk: mode === "safe" ? "高风险保护模式" : "待确认",
-        action: mode === "auto" ? "先验证关键假设，再低风险代办" : "先验证关键假设",
-        reportTitle: "已生成新的双人格决策报告草稿",
-        principle:
-          "Agent 已把你的目标重定义为底层需求，并准备用爸爸视角审查风险、妈妈视角理解真实动机，最后生成可交互的专业决策报告。",
-        father: {
-          stance: "等待证据",
-          title: "先补齐会改变结论的关键事实",
-          bullets: ["确认这件事的预算、可逆性和最坏结果。", "找出哪些假设一旦错误会导致明显后悔。", "在证据不足时，默认缩小行动规模或延迟。"]
-        },
-        mother: {
-          stance: "理解需求",
-          title: "先确认你真正想满足的需求",
-          bullets: ["区分真实需要、短期情绪和外界刺激。", "保留让自己更舒服的正向路径。", "用温和的执行方式降低压力和后悔概率。"]
-        },
-        evidence: getFallbackDecisions()[0].evidence,
-        matrixRows: getFallbackDecisions()[0].matrixRows,
-        workflowTrace: getFallbackDecisions()[0].workflowTrace
-      });
-      setApiStatus("使用本地样例");
+      setApiStatus("决策生成失败，请确认后端已启动");
     } finally {
       window.setTimeout(() => setRunning(false), 500);
     }
@@ -708,7 +1181,7 @@ export function App() {
       return;
     }
     try {
-      const report = await recalculateReport(selectedDecision.id, nextFather, nextMother);
+      const report = await recalculateReport(selectedDecision.id, nextFather, nextMother, llmConfig);
       setDecisions((items) => items.map((item) => (
         item.id === selectedDecision.id
           ? { ...item, ...report, confidence: report.confidence }
@@ -716,6 +1189,39 @@ export function App() {
       )));
     } catch {
       setApiStatus("使用本地样例");
+    }
+  }
+
+  async function regenerateWithLLM() {
+    if (!selectedDecision?.id || !hasLlmConfig) return;
+    setRegenerating(true);
+    try {
+      const report = await recalculateReport(selectedDecision.id, father, mother, llmConfig);
+      setDecisions((items) => items.map((item) => (
+        item.id === selectedDecision.id
+          ? { ...item, ...report, confidence: report.confidence }
+          : item
+      )));
+      setApiStatus("后端已连接");
+    } catch {
+      setApiStatus("重算失败，请稍后重试");
+    } finally {
+      setRegenerating(false);
+    }
+  }
+
+  async function handleSubmitClarifications(answers) {
+    if (!selectedDecision?.id) return;
+    setClarifySubmitting(true);
+    try {
+      const updated = await submitClarifications(selectedDecision.id, answers, llmConfig);
+      setDecisions((items) => items.map((item) => (item.id === updated.id ? updated : item)));
+      setClarifyOpen(false);
+      setApiStatus("后端已连接");
+    } catch {
+      setApiStatus("补充信息提交失败，请稍后重试");
+    } finally {
+      setClarifySubmitting(false);
     }
   }
 
@@ -794,40 +1300,88 @@ export function App() {
 
   return (
     <div className="shell">
-      <Sidebar activeDecision={activeDecision} decisions={decisions} onSelectDecision={selectDecision} />
+      <Sidebar
+        activeDecision={activeDecision}
+        decisions={decisions}
+        onSelectDecision={selectDecision}
+        view={view}
+        onViewChange={changeView}
+      />
       <main className="workspace">
-        <Topbar onNewDecision={createNewDecision} onOpenMemory={() => setActiveTab("memory")} />
+        <Topbar
+          onNewDecision={createNewDecision}
+          onOpenMemory={() => changeView("memory")}
+          onOpenSettings={() => setSettingsOpen(true)}
+          llmConfig={llmConfig}
+        />
+        {settingsOpen ? (
+          <SettingsModal
+            config={llmConfig}
+            onClose={() => setSettingsOpen(false)}
+            onSave={(next) => {
+              saveLLMConfig(next);
+              setLlmConfig(next);
+              setSettingsOpen(false);
+            }}
+          />
+        ) : null}
+        {clarifyOpen && selectedDecision?.clarifications?.length ? (
+          <ClarificationModal
+            clarifications={selectedDecision.clarifications}
+            onClose={() => setClarifyOpen(false)}
+            onSubmit={handleSubmitClarifications}
+            submitting={clarifySubmitting}
+          />
+        ) : null}
         <div className="api-status"><Sparkles /> {apiStatus}</div>
-        <GoalComposer goal={goal} mode={mode} onGoalChange={setGoal} onModeChange={setMode} onRun={runDecision} />
-        <RunStatus running={running} />
-        <section className="report-layout">
-          <Report
-            decision={selectedDecision}
-            confidence={confidence}
-            outcomeReviews={outcomeReviews}
-            outcomeStatus={outcomeStatus}
-            onRecordFinalChoice={handleRecordFinalChoice}
-            onSubmitOutcomeReview={handleSubmitOutcomeReview}
-          />
-          <Inspector
-            activeTab={activeTab}
-            onTabChange={setActiveTab}
-            father={father}
-            mother={mother}
-            onFatherChange={(value) => updatePersona(value, mother)}
-            onMotherChange={(value) => updatePersona(father, value)}
-            decision={selectedDecision}
-            versions={reportVersions}
-            versionDiff={reportDiff}
-            memoryItems={memoryItems}
-            pendingMemoryPatches={pendingMemoryPatches}
-            memoryActionStatus={memoryActionStatus}
-            onApproveMemoryPatch={() => applyMemoryPatch("approve")}
-            onRejectMemoryPatch={() => applyMemoryPatch("reject")}
-            onApprovePatchById={(patchId) => applyMemoryPatchById(patchId, "approve")}
-            onRejectPatchById={(patchId) => applyMemoryPatchById(patchId, "reject")}
-          />
-        </section>
+        {view === "evals" ? (
+          <EvalPanel />
+        ) : view === "skills" ? (
+          <SkillsPanel />
+        ) : (
+          <>
+            <GoalComposer goal={goal} mode={mode} onGoalChange={setGoal} onModeChange={setMode} onRun={runDecision} />
+            <RunStatus running={running} />
+            <section className="report-layout">
+              {selectedDecision ? (
+                <>
+                  <Report
+                    decision={selectedDecision}
+                    confidence={confidence}
+                    outcomeReviews={outcomeReviews}
+                    outcomeStatus={outcomeStatus}
+                    hasLlmConfig={hasLlmConfig}
+                    onRegenerate={regenerateWithLLM}
+                    regenerating={regenerating}
+                    onOpenClarify={() => setClarifyOpen(true)}
+                    onRecordFinalChoice={handleRecordFinalChoice}
+                    onSubmitOutcomeReview={handleSubmitOutcomeReview}
+                  />
+                  <Inspector
+                    activeTab={activeTab}
+                    onTabChange={setActiveTab}
+                    father={father}
+                    mother={mother}
+                    onFatherChange={(value) => updatePersona(value, mother)}
+                    onMotherChange={(value) => updatePersona(father, value)}
+                    decision={selectedDecision}
+                    versions={reportVersions}
+                    versionDiff={reportDiff}
+                    memoryItems={memoryItems}
+                    pendingMemoryPatches={pendingMemoryPatches}
+                    memoryActionStatus={memoryActionStatus}
+                    onApproveMemoryPatch={() => applyMemoryPatch("approve")}
+                    onRejectMemoryPatch={() => applyMemoryPatch("reject")}
+                    onApprovePatchById={(patchId) => applyMemoryPatchById(patchId, "approve")}
+                    onRejectPatchById={(patchId) => applyMemoryPatchById(patchId, "reject")}
+                  />
+                </>
+              ) : (
+                <EmptyState />
+              )}
+            </section>
+          </>
+        )}
       </main>
     </div>
   );

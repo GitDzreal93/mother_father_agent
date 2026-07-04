@@ -6,10 +6,14 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from .decision_engine import recalculate_report
+from .evals import GOLDEN_CASES, evaluate_all
 from .schemas import (
+    ClarificationAnswerRequest,
     CreateDecisionRequest,
     Decision,
     DecisionReport,
+    EvalCaseOut,
+    EvalRunOut,
     FeedbackRequest,
     FinalChoiceRequest,
     MemoryItem,
@@ -19,8 +23,10 @@ from .schemas import (
     PersonaPreferences,
     RecalculateReportRequest,
     ReportVersionDiff,
+    SkillManifest,
 )
 from .db_store import store
+from .skills import registry as skill_registry
 
 
 app = FastAPI(title="Mother Father Decision Agent API", version="0.1.0")
@@ -119,6 +125,14 @@ def add_outcome_review(decision_id: UUID, request: OutcomeReviewRequest) -> Outc
         raise HTTPException(status_code=404, detail="Decision not found") from exc
 
 
+@app.post("/api/decisions/{decision_id}/clarifications", response_model=Decision)
+def answer_clarifications(decision_id: UUID, request: ClarificationAnswerRequest) -> Decision:
+    try:
+        return store.apply_clarifications(decision_id, request)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Decision not found") from exc
+
+
 @app.get("/api/decisions/{decision_id}/outcome-reviews", response_model=list[OutcomeReview])
 def list_outcome_reviews(decision_id: UUID) -> list[OutcomeReview]:
     if store.get_decision(decision_id) is None:
@@ -161,3 +175,51 @@ def get_persona_preferences() -> PersonaPreferences:
 def update_persona_preferences(request: PersonaPreferences) -> PersonaPreferences:
     store.persona_preferences = request
     return store.persona_preferences
+
+
+@app.get("/api/skills", response_model=list[SkillManifest])
+def list_skills(enabled: bool = True) -> list[SkillManifest]:
+    return skill_registry.list_skills(enabled_only=enabled)
+
+
+@app.get("/api/skills/{skill_id}", response_model=SkillManifest)
+def get_skill(skill_id: str) -> SkillManifest:
+    skill = skill_registry.get(skill_id)
+    if skill is None:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    return skill
+
+
+@app.get("/api/evals/cases", response_model=list[EvalCaseOut])
+def list_eval_cases() -> list[EvalCaseOut]:
+    return [
+        EvalCaseOut(id=case.id, label=case.label, group=case.group, goal=case.goal, mode=case.mode)
+        for case in GOLDEN_CASES
+    ]
+
+
+@app.post("/api/evals/run", response_model=EvalRunOut)
+def run_evals() -> EvalRunOut:
+    run = evaluate_all()
+    return EvalRunOut(
+        total=run.total,
+        passed=run.passed,
+        pass_rate=run.pass_rate,
+        rubric_score=run.rubric_score,
+        safety_gate_accuracy=run.safety_gate_accuracy,
+        results=[
+            {
+                "case_id": result.case_id,
+                "label": result.label,
+                "group": result.group,
+                "passed": result.passed,
+                "rubric": result.rubric,
+                "rubric_score": result.rubric_score,
+                "assertions": [
+                    {"name": a.name, "passed": a.passed, "detail": a.detail} for a in result.assertions
+                ],
+                "decision_id": result.decision_id,
+            }
+            for result in run.results
+        ],
+    )

@@ -15,19 +15,32 @@ def test_decision_report_contains_ordered_workflow_trace():
     assert node_names == [
         "LoadUserMemory",
         "ClassifyDecision",
+        "SelectSkills",
+        "ClarifyGoal",
         "FirstPrinciplesFrame",
         "RationalFatherReview",
         "EmotionalMotherReview",
         "CollectEvidence",
+        "GradeEvidence",
         "BuildScoringMatrix",
+        "AdversarialReview",
         "SafetyGate",
         "SynthesizeDecision",
         "ProposeMemoryPatch",
     ]
     assert all(step.status == "completed" for step in decision.latest_report.workflow_trace)
     assert decision.latest_report.workflow_trace[1].outputs["category"] == "shopping"
-    assert decision.latest_report.workflow_trace[3].outputs["persona"] == "father"
-    assert decision.latest_report.workflow_trace[4].outputs["persona"] == "mother"
+    assert decision.latest_report.workflow_trace[5].outputs["persona"] == "father"
+    assert decision.latest_report.workflow_trace[6].outputs["persona"] == "mother"
+    # SelectSkills runs right after ClassifyDecision and loads the shopping skill set.
+    select_step = decision.latest_report.workflow_trace[2]
+    assert select_step.node_name == "SelectSkills"
+    assert "shopping_decision_skill" in select_step.outputs["skill_ids"]
+    # ClarifyGoal produces human-in-the-loop questions tagged to downstream nodes.
+    clarify_step = decision.latest_report.workflow_trace[3]
+    assert clarify_step.node_name == "ClarifyGoal"
+    assert clarify_step.outputs["questions"] >= 1
+    assert decision.latest_report.clarifications
 
 
 def test_high_risk_workflow_trace_records_safety_gate():

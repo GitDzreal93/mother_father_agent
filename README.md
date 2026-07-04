@@ -4,10 +4,20 @@
 
 ## 当前形态
 
-- 前端：React + Vite，Codex 桌面端风格的三栏 Agent 工作台。
-- 后端：FastAPI MVP，提供决策、报告、反馈、人格偏好接口。
-- 决策引擎：LangGraph 风格 workflow 节点层，当前节点内部是启发式实现；后续可把节点替换为 LLM、工具调用和真实 LangGraph runtime。
+- 前端：React + Vite，Codex 桌面端风格的三栏 Agent 工作台，含 **LLM 设置面板（前端可配置）**。
+- 后端：FastAPI，提供决策、报告、反馈、人格偏好、技能、评估接口。
+- 决策引擎：**真正的 LangGraph `StateGraph`**（`backend/app/graph.py`），13 个节点顺序串联；其中第一性原理、爸爸视角、妈妈视角、反方审查、综合裁决 5 个节点优先调用 LLM，无 LLM 时自动回退到启发式。
+- LLM：默认接入 **DeepSeek**（OpenAI 兼容接口），也可填任意兼容端点；API key / base_url / model / temperature 全部在前端配置，存浏览器 localStorage，随请求体传给后端，不落盘。
 - 数据层：SQLAlchemy 持久化 Store，默认使用本地 SQLite；设置 `DATABASE_URL` 后可切换到 PostgreSQL。
+
+### LLM 配置（前端可配置）
+
+打开工作台右上角「LLM 设置」：填入 DeepSeek API Key（默认 `base_url=https://api.deepseek.com`、`model=deepseek-chat`），勾选启用并保存。之后新建决策或重算报告时，5 个核心节点会由大模型生成内容；流程追踪里这些节点会带 `LLM` 标记。**不启用或不填 Key 时，系统自动用内置启发式引擎，功能完全正常**——所以这个项目既能离线跑，也能接真大模型。
+
+```text
+无 LLM：LoadUserMemory → ClassifyDecision → SelectSkills → FirstPrinciples(启发式) → …
+有 LLM：相同流程，但 FirstPrinciples / RationalFather / EmotionalMother / AdversarialReview / Synthesize 由 DeepSeek 生成
+```
 
 ## 本地启动
 
@@ -52,6 +62,7 @@ GET  /api/decisions/{decision_id}
 POST /api/decisions/{decision_id}/final-choice
 POST /api/decisions/{decision_id}/outcome-review
 GET  /api/decisions/{decision_id}/outcome-reviews
+POST /api/decisions/{decision_id}/clarifications
 GET  /api/reports/{decision_id}/latest
 GET  /api/reports/{decision_id}/versions
 GET  /api/reports/{decision_id}/diff?from_version=1&to_version=2
@@ -63,6 +74,10 @@ POST /api/memory/patches/{id}/approve
 POST /api/memory/patches/{id}/reject
 GET  /api/memory/persona-preferences
 PATCH /api/memory/persona-preferences
+GET  /api/skills
+GET  /api/skills/{skill_id}
+GET  /api/evals/cases
+POST /api/evals/run
 ```
 
 ## 验证
@@ -81,22 +96,48 @@ curl -s http://127.0.0.1:8000/api/health
 
 ## 下一步
 
-1. 把启发式决策引擎替换成 LangGraph workflow。
-2. 接入 LLM、搜索/RAG、证据分级和工具调用。
-3. 增加复盘提醒调度。
-4. 增加 eval golden cases、observability dashboard 和成本统计。
+1. ✅ LangGraph `StateGraph` workflow（`backend/app/graph.py`）。
+2. ✅ 接入 LLM（DeepSeek / OpenAI 兼容），第一性原理、爸爸、妈妈、反方、综合 5 节点 LLM 驱动 + 启发式 fallback，前端可配置。
+3. 工具调用（web search / read url / RAG）接入 CollectEvidence 节点，让证据真正来自检索而非模板。
+4. observability dashboard（节点 latency、token 用量、成本）和复盘提醒调度。
+5. MCP Gateway、Obsidian/RAG 知识库与外部连接器（飞书/钉钉/微信）。
+6. 多 Agent 扩展（Research / Skeptic / Safety 等子 Agent）。
 
 ## 当前工作流节点
 
 ```text
 LoadUserMemory
 ClassifyDecision
+SelectSkills
+ClarifyGoal
 FirstPrinciplesFrame
 RationalFatherReview
 EmotionalMotherReview
 CollectEvidence
+GradeEvidence
 BuildScoringMatrix
+AdversarialReview
 SafetyGate
 SynthesizeDecision
 ProposeMemoryPatch
 ```
+
+- `ClarifyGoal`：人类在环（HITL）。运行决策后生成若干澄清问题，每个问题给 A/B/C（AI 生成）+ D（自己填写）。前端弹窗作答后，答案作为补充信息注入对应节点重新生成报告（新版本）。每个工作流节点可点击展开，查看该节点当时的问答。
+
+- `SelectSkills`：按决策类型与风险等级加载领域 Skill（如 `shopping_decision_skill`、`investment_review_skill`）和跨领域分析 Skill（第一性原理、爸爸/妈妈审查、证据分级、反方审查、报告写作、复盘提炼）；高风险决策追加 `safety_gate_skill`。
+- `GradeEvidence`：把证据分为 A/B/C/D，高风险决策（投资、医疗）把社交观点降为 D，只允许 A 级证据支撑结论。
+- `AdversarialReview`：假设推荐错误，列出最坏情况、证据风险、被忽略偏好和缓解措施。
+
+## Skills 系统
+
+每份报告会带 `skills` 字段（本次调用的 Skill 清单），前端在报告顶部以 chip 形式展示。完整 manifest 通过 `GET /api/skills` 获取，前端「技能」页按类别分组展示所有可安装能力包（领域决策 / 跨领域分析 / 安全 / 报告 / 学习）。
+
+## Evaluation 系统
+
+`backend/app/evals.py` 实现了 PRD §13 的评估闭环：
+
+- **Golden Cases**（§13.1）：覆盖低/中/高风险购物、投资、医疗、表单、信息不足、反馈学习、双人格一致/冲突和第一性原理共 10 个用例。
+- **Rubric**（§13.3）：15 项打分维度（明确结论、重新定义目标、证据分级、不行动选项、反方审查、安全闸门命中、双人格视角等）。
+- **Runner**：`evaluate_all()` 对每个用例跑断言 + Rubric，输出通过率、Rubric 平均分和安全闸门准确率。
+
+通过 `POST /api/evals/run` 触发，前端「评估」页展示用例结果表与三项核心指标。

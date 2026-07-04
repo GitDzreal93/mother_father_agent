@@ -27,12 +27,19 @@ def test_decision_persists_across_store_instances(tmp_path):
 
 def test_store_seeds_default_decisions_when_empty(tmp_path):
     database_url = f"sqlite:///{tmp_path / 'seeded.db'}"
-    store = DatabaseDecisionStore(database_url=database_url)
+    store = DatabaseDecisionStore(database_url=database_url, seed_defaults=True)
 
     decisions = store.list_decisions()
 
     assert len(decisions) >= 4
     assert decisions[0].latest_report.first_principles.root_need
+
+
+def test_store_does_not_seed_by_default(tmp_path):
+    database_url = f"sqlite:///{tmp_path / 'clean.db'}"
+    store = DatabaseDecisionStore(database_url=database_url)
+
+    assert store.list_decisions() == []
 
 
 def test_list_decisions_handles_mixed_timezone_payloads(tmp_path):

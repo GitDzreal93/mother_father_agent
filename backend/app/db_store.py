@@ -9,7 +9,7 @@ from uuid import UUID
 from sqlalchemy import JSON, String, create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
-from .decision_engine import build_decision
+from .decision_engine import build_decision, build_report
 from .schemas import (
     CreateDecisionRequest,
     Decision,
@@ -97,7 +97,7 @@ class OutcomeReviewRecord(Base):
 
 
 class DatabaseDecisionStore:
-    def __init__(self, database_url: str | None = None, seed_defaults: bool = True) -> None:
+    def __init__(self, database_url: str | None = None, seed_defaults: bool = False) -> None:
         self.database_url = database_url or os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
         self._ensure_sqlite_parent_dir()
         connect_args = {"check_same_thread": False} if self.database_url.startswith("sqlite") else {}
@@ -208,6 +208,55 @@ class DatabaseDecisionStore:
             ).all()
         reviews = [OutcomeReview.model_validate(record.payload) for record in records]
         return sorted(reviews, key=lambda review: self._sort_datetime(review.created_at), reverse=True)
+
+    def apply_clarifications(self, decision_id: UUID, request) -> Decision:
+        """Record human-in-the-loop answers and re-run the workflow with them
+        as supplementary context, producing a new report version."""
+        decision = self.get_decision(decision_id)
+        if decision is None:
+            raise KeyError(decision_id)
+        report = decision.latest_report
+        by_id = {item.id: item for item in report.clarifications}
+        now = datetime.now(UTC)
+        for answer in request.answers:
+            clarification = by_id.get(answer.id)
+            if clarification is None:
+                continue
+            clarification.selected_key = answer.selected_key
+            clarification.user_text = answer.user_text if answer.selected_key == "D" else None
+            clarification.answered = True
+            clarification.answered_at = now
+        context = self._summarize_clarifications(report.clarifications)
+        new_report = build_report(
+            goal=decision.goal,
+            category=decision.category,
+            risk_level=decision.risk_level,
+            mode=decision.mode,
+            created_at=now,
+            version=report.version + 1,
+            decision_id=decision.id,
+            llm_config=getattr(request, "llm_config", None),
+            clarifications=report.clarifications,
+            clarification_context=context,
+        )
+        decision.latest_report = new_report
+        decision.final_recommendation = new_report.default_action
+        decision.confidence = new_report.confidence
+        decision.updated_at = now
+        self.save_decision(decision)
+        return decision
+
+    @staticmethod
+    def _summarize_clarifications(clarifications) -> str:
+        lines: list[str] = []
+        for item in clarifications:
+            if not item.answered:
+                continue
+            label = item.answer_label()
+            if not label:
+                continue
+            lines.append(f"- {item.question} → {label}")
+        return "\n".join(lines)
 
     def list_report_versions(self, decision_id: UUID) -> list[DecisionReport]:
         with self.session_factory() as session:

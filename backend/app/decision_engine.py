@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections import Counter
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from .schemas import (
+    AdversarialReview,
     CreateDecisionRequest,
     Decision,
     DecisionCategory,
@@ -18,6 +20,9 @@ from .schemas import (
     SafetyGate,
     ScoreCriterion,
 )
+from .skills import registry as skill_registry
+from .llm import LLMConfig
+from .schemas import LLMStatus
 from .workflow import DecisionWorkflowState, build_workflow_report, completed_step
 
 
@@ -56,6 +61,7 @@ def build_decision(request: CreateDecisionRequest) -> Decision:
         risk_level=risk_level,
         mode=request.mode,
         created_at=now,
+        llm_config=getattr(request, "llm_config", None),
     )
     return Decision(
         id=report.decision_id,
@@ -83,6 +89,7 @@ def recalculate_report(decision: Decision, request: RecalculateReportRequest) ->
         confidence_delta=confidence_delta,
         version=decision.latest_report.version + 1,
         decision_id=decision.id,
+        llm_config=getattr(request, "llm_config", None),
     )
     return report
 
@@ -117,8 +124,13 @@ def build_report(
     confidence_delta: float = 0,
     version: int = 1,
     decision_id: UUID | None = None,
+    llm_config: "LLMConfig | None" = None,
+    clarifications: list | None = None,
+    clarification_context: str = "",
 ) -> DecisionReport:
-    state = DecisionWorkflowState(
+    from .graph import run_workflow
+
+    state = run_workflow(
         goal=goal,
         mode=mode,
         created_at=created_at,
@@ -127,8 +139,53 @@ def build_report(
         decision_id=decision_id,
         category=category,
         risk_level=risk_level,
+        llm_config=llm_config,
+        clarifications=clarifications,
+        clarification_context=clarification_context,
     )
-    return build_workflow_report(state, WORKFLOW_NODES)
+    return DecisionReport(
+        id=uuid4(),
+        decision_id=state.get("decision_id") or decision_id or uuid4(),
+        version=state.get("version", version),
+        final_conclusion=state.get("final_conclusion") or "",
+        default_action=state.get("default_action") or "",
+        confidence=state.get("confidence") or 0.5,
+        first_principles=state["first_principles"],
+        father_review=state["father_review"],
+        mother_review=state["mother_review"],
+        evidence=state.get("evidence", []),
+        criteria=state.get("criteria", []),
+        options=state.get("options", []),
+        safety_gate=state["safety_gate"],
+        action_plan=state.get("action_plan", []),
+        overthrow_conditions=state.get("overthrow_conditions", []),
+        adversarial_review=state.get("adversarial_review"),
+        skills=state.get("skills", []),
+        llm_status=_llm_status_from(state.get("llm_diagnostics")),
+        clarifications=state.get("clarifications", []),
+        memory_patch=state["memory_patch"],
+        workflow_trace=state.get("trace", []),
+        created_at=created_at,
+    )
+
+
+def _llm_status_from(diag: dict | None) -> "LLMStatus":
+    diag = diag or {}
+    errors = diag.get("errors") or []
+    successes = diag.get("successes", 0)
+    attempts = diag.get("attempts", 0)
+    requested = diag.get("requested", False)
+    return LLMStatus(
+        requested=requested,
+        enabled=diag.get("enabled", False),
+        provider=diag.get("provider"),
+        model=diag.get("model"),
+        attempts=attempts,
+        successes=successes,
+        connected=successes > 0,
+        fell_back=requested and successes == 0,
+        last_error=errors[-1] if errors else None,
+    )
 
 
 def load_user_memory_node(state: DecisionWorkflowState):
@@ -146,6 +203,15 @@ def classify_decision_node(state: DecisionWorkflowState):
         "ClassifyDecision",
         "识别决策类型、风险等级和执行权限边界。",
         {"category": state.category, "risk_level": state.risk_level, "mode": state.mode},
+    )
+
+
+def select_skills_node(state: DecisionWorkflowState):
+    state.skills = skill_registry.refs_for(state.category, state.risk_level)
+    return completed_step(
+        "SelectSkills",
+        "根据决策类型与风险等级加载领域 Skill 与跨领域分析 Skill。",
+        {"skill_count": len(state.skills), "skill_ids": [skill.id for skill in state.skills]},
     )
 
 
@@ -180,8 +246,24 @@ def collect_evidence_node(state: DecisionWorkflowState):
     state.evidence = build_evidence(state.category)
     return completed_step(
         "CollectEvidence",
-        "收集并压缩证据来源，区分官方、一手、专业经验和社交观点。",
-        {"evidence_count": len(state.evidence), "grades": [item.grade for item in state.evidence]},
+        "收集证据来源：官方一手、专业测评和社交观点，暂记初步等级。",
+        {"evidence_count": len(state.evidence)},
+    )
+
+
+def grade_evidence_node(state: DecisionWorkflowState):
+    state.evidence = grade_evidence(state.category, state.evidence)
+    distribution = Counter(item.grade for item in state.evidence)
+    return completed_step(
+        "GradeEvidence",
+        "按 A/B/C/D 分级证据；高风险决策把社交观点降为 D，只允许 A 级证据支撑结论。",
+        {
+            "grade_a": distribution.get("A", 0),
+            "grade_b": distribution.get("B", 0),
+            "grade_c": distribution.get("C", 0),
+            "grade_d": distribution.get("D", 0),
+            "drives_conclusion": "A",
+        },
     )
 
 
@@ -193,6 +275,15 @@ def build_scoring_matrix_node(state: DecisionWorkflowState):
         "BuildScoringMatrix",
         "生成评分标准、候选方案和默认推荐方案。",
         {"criteria_count": len(state.criteria), "options_count": len(state.options), "selected_option": selected},
+    )
+
+
+def adversarial_review_node(state: DecisionWorkflowState):
+    state.adversarial_review = build_adversarial_review(state.category, state.risk_level, state.options)
+    return completed_step(
+        "AdversarialReview",
+        "假设推荐错误，找出误导证据、被忽略偏好和最坏情况，并给出缓解措施。",
+        {"worst_case": state.adversarial_review.worst_case, "mitigations": len(state.adversarial_review.mitigations)},
     )
 
 
@@ -238,11 +329,14 @@ def propose_memory_patch_node(state: DecisionWorkflowState):
 WORKFLOW_NODES = [
     load_user_memory_node,
     classify_decision_node,
+    select_skills_node,
     first_principles_node,
     rational_father_node,
     emotional_mother_node,
     collect_evidence_node,
+    grade_evidence_node,
     build_scoring_matrix_node,
+    adversarial_review_node,
     safety_gate_node,
     synthesize_decision_node,
     propose_memory_patch_node,
@@ -344,6 +438,51 @@ def build_evidence(category: DecisionCategory) -> list[EvidenceItem]:
         EvidenceItem(grade="B", title="专业测评与结构化经验", summary="有上下文、有方法论、可交叉验证的经验信息。"),
         EvidenceItem(grade="C", title="社交平台观点", summary="只作为情绪和常见问题参考，不作为关键结论依据。"),
     ]
+
+
+def grade_evidence(category: DecisionCategory, items: list[EvidenceItem]) -> list[EvidenceItem]:
+    """Finalize evidence grades. High-stakes decisions cannot lean on social
+    opinion — opinion-tier evidence is downgraded to D (ignore) so only
+    A-grade sources may drive the conclusion."""
+    graded: list[EvidenceItem] = []
+    high_stakes = category in {"investment", "medical"}
+    for item in items:
+        grade = item.grade
+        if high_stakes and "社交" in item.title:
+            grade = "D"
+        graded.append(item.model_copy(update={"grade": grade}) if grade != item.grade else item)
+    return graded
+
+
+def build_adversarial_review(
+    category: DecisionCategory,
+    risk_level: RiskLevel,
+    options: list[DecisionOption],
+) -> AdversarialReview:
+    selected = next((option for option in options if option.selected), None)
+    name = selected.name if selected else "当前推荐方案"
+    if risk_level == "high":
+        worst = "在没有专业或官方确认的情况下贸然行动，造成不可逆的财务、健康或法律损失。"
+        evidence_risks = [
+            "社交情绪和外部观点可能伪装成高等级证据。",
+            "缺少止损或退出条件时，任何动作都会放大尾部风险。",
+        ]
+        mitigations = ["只接受 A 级证据支撑关键结论。", "强制人工或专业确认后再执行。"]
+    elif category == "shopping":
+        worst = f"高估“{name}”的真实使用频率，导致设备闲置、现金流压力和事后后悔。"
+        evidence_risks = ["促销和测评容易放大短期兴奋。", "可逆性（退货政策）可能比参数更重要。"]
+        mitigations = ["先用 14 天验证关键假设。", "优先选择可退货版本。"]
+    else:
+        worst = f"按“{name}”执行，却忽略了真实偏好或长期执行成本。"
+        evidence_risks = ["结构化经验可能不适用于你的具体场景。", "理性收益可能掩盖长期状态成本。"]
+        mitigations = ["设置明确推翻条件。", "执行后复盘并更新偏好。"]
+    return AdversarialReview(
+        assumption_to_challenge=f"“{name}”能稳定满足真实需求且后悔率低。",
+        evidence_risks=evidence_risks,
+        overlooked_preferences=["你可能更在意确定性和低后悔率，而不是短期收益或参数。"],
+        worst_case=worst,
+        mitigations=mitigations,
+    )
 
 
 def build_criteria(category: DecisionCategory) -> list[ScoreCriterion]:

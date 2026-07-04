@@ -1,6 +1,50 @@
-import { decisions as fallbackDecisions, evidenceItems as fallbackEvidence, matrixRows as fallbackMatrixRows } from "./data.js";
-
 const API_BASE = import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8000";
+
+const LLM_STORAGE_KEY = "mf_llm_config";
+
+export const DEFAULT_LLM_CONFIG = {
+  provider: "deepseek",
+  api_key: "",
+  base_url: "https://api.deepseek.com",
+  model: "deepseek-chat",
+  temperature: 0.5
+};
+
+export function loadLLMConfig() {
+  try {
+    const raw = localStorage.getItem(LLM_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_LLM_CONFIG };
+    // Migrate older saves that may carry a stale `enabled` flag.
+    const parsed = JSON.parse(raw);
+    delete parsed.enabled;
+    return { ...DEFAULT_LLM_CONFIG, ...parsed };
+  } catch {
+    return { ...DEFAULT_LLM_CONFIG };
+  }
+}
+
+export function saveLLMConfig(config) {
+  try {
+    const { enabled: _omit, ...rest } = config;
+    localStorage.setItem(LLM_STORAGE_KEY, JSON.stringify(rest));
+  } catch {
+    /* ignore quota / privacy-mode errors */
+  }
+}
+
+export function llmConfigForRequest(config) {
+  if (config?.api_key && config.base_url && config.model) {
+    return {
+      enabled: true,
+      provider: config.provider || "deepseek",
+      api_key: config.api_key,
+      base_url: config.base_url,
+      model: config.model,
+      temperature: Number(config.temperature) || 0.5
+    };
+  }
+  return null;
+}
 
 const riskLabels = {
   low: "低风险",
@@ -27,11 +71,14 @@ export async function fetchDecisions() {
   return payload.map(fromApiDecision);
 }
 
-export async function createDecision(goal, mode) {
+export async function createDecision(goal, mode, llmConfig) {
+  const body = { goal, mode };
+  const cfg = llmConfigForRequest(llmConfig);
+  if (cfg) body.llm_config = cfg;
   const response = await fetch(`${API_BASE}/api/decisions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ goal, mode })
+    body: JSON.stringify(body)
   });
   if (!response.ok) {
     throw new Error(`Failed to create decision: ${response.status}`);
@@ -39,11 +86,14 @@ export async function createDecision(goal, mode) {
   return fromApiDecision(await response.json());
 }
 
-export async function recalculateReport(decisionId, fatherStrictness, motherWarmth) {
+export async function recalculateReport(decisionId, fatherStrictness, motherWarmth, llmConfig) {
+  const body = { father_strictness: fatherStrictness, mother_warmth: motherWarmth };
+  const cfg = llmConfigForRequest(llmConfig);
+  if (cfg) body.llm_config = cfg;
   const response = await fetch(`${API_BASE}/api/reports/${decisionId}/recalculate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ father_strictness: fatherStrictness, mother_warmth: motherWarmth })
+    body: JSON.stringify(body)
   });
   if (!response.ok) {
     throw new Error(`Failed to recalculate report: ${response.status}`);
@@ -114,6 +164,23 @@ export async function recordFinalChoice(decisionId, choice, notes) {
   return fromApiDecision(await response.json());
 }
 
+export async function submitClarifications(decisionId, answers, llmConfig) {
+  const body = {
+    answers: answers.map((a) => ({ id: a.id, selected_key: a.selectedKey, user_text: a.userText || null }))
+  };
+  const cfg = llmConfigForRequest(llmConfig);
+  if (cfg) body.llm_config = cfg;
+  const response = await fetch(`${API_BASE}/api/decisions/${decisionId}/clarifications`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to submit clarifications: ${response.status}`);
+  }
+  return fromApiDecision(await response.json());
+}
+
 export async function submitOutcomeReview(decisionId, payload) {
   const response = await fetch(`${API_BASE}/api/decisions/${decisionId}/outcome-review`, {
     method: "POST",
@@ -135,14 +202,28 @@ export async function fetchOutcomeReviews(decisionId) {
   return payload.map(fromApiOutcomeReview);
 }
 
-export function getFallbackDecisions() {
-  return fallbackDecisions.map((decision, index) => ({
-    ...decision,
-    id: `fallback-${index}`,
-    evidence: fallbackEvidence,
-    matrixRows: fallbackMatrixRows,
-    workflowTrace: fallbackWorkflowTrace()
-  }));
+export async function fetchSkills() {
+  const response = await fetch(`${API_BASE}/api/skills`);
+  if (!response.ok) {
+    throw new Error(`Failed to fetch skills: ${response.status}`);
+  }
+  return response.json();
+}
+
+export async function runEvalReport() {
+  const response = await fetch(`${API_BASE}/api/evals/run`, { method: "POST" });
+  if (!response.ok) {
+    throw new Error(`Failed to run evals: ${response.status}`);
+  }
+  return response.json();
+}
+
+export async function fetchEvalCases() {
+  const response = await fetch(`${API_BASE}/api/evals/cases`);
+  if (!response.ok) {
+    throw new Error(`Failed to fetch eval cases: ${response.status}`);
+  }
+  return response.json();
 }
 
 function fromApiDecision(decision) {
@@ -189,6 +270,46 @@ function fromApiReport(report) {
       option.selected
     ]),
     actionPlan: report.action_plan ?? [],
+    adversarial: report.adversarial_review
+      ? {
+          assumption: report.adversarial_review.assumption_to_challenge ?? "",
+          evidenceRisks: report.adversarial_review.evidence_risks ?? [],
+          overlooked: report.adversarial_review.overlooked_preferences ?? [],
+          worstCase: report.adversarial_review.worst_case ?? "",
+          mitigations: report.adversarial_review.mitigations ?? []
+        }
+      : null,
+    skills: (report.skills ?? []).map((skill) => ({ id: skill.id, name: skill.name })),
+    llmStatus: report.llm_status
+      ? {
+          requested: report.llm_status.requested,
+          enabled: report.llm_status.enabled,
+          model: report.llm_status.model,
+          attempts: report.llm_status.attempts,
+          successes: report.llm_status.successes,
+          connected: report.llm_status.connected,
+          fellBack: report.llm_status.fell_back,
+          lastError: report.llm_status.last_error
+        }
+      : null,
+    clarifications: (report.clarifications ?? []).map((c) => {
+      const options = (c.options ?? []).map((o) => ({ key: o.key, label: o.label, isUserInput: o.is_user_input }));
+      const selected = c.selected_key;
+      let answerLabel = "";
+      if (c.answered) {
+        answerLabel = selected === "D" ? (c.user_text || "") : (options.find((o) => o.key === selected)?.label || "");
+      }
+      return {
+        id: c.id,
+        nodeName: c.node_name,
+        question: c.question,
+        options,
+        selectedKey: selected,
+        userText: c.user_text,
+        answered: c.answered,
+        answerLabel
+      };
+    }),
     memoryPatch: report.memory_patch?.proposed_update,
     memoryPatchId: report.memory_patch?.id,
     memoryPatchStatus: report.memory_patch?.status,
@@ -270,24 +391,4 @@ function gradeClass(grade) {
   if (grade === "A") return "grade-a";
   if (grade === "B") return "grade-b";
   return "grade-c";
-}
-
-function fallbackWorkflowTrace() {
-  return [
-    ["LoadUserMemory", "读取长期记忆"],
-    ["ClassifyDecision", "识别决策类型和风险"],
-    ["FirstPrinciplesFrame", "第一性原理拆解"],
-    ["RationalFatherReview", "爸爸风险逆推"],
-    ["EmotionalMotherReview", "妈妈正向推演"],
-    ["CollectEvidence", "证据分级"],
-    ["BuildScoringMatrix", "评分矩阵"],
-    ["SafetyGate", "安全闸门"],
-    ["SynthesizeDecision", "综合裁决"],
-    ["ProposeMemoryPatch", "生成记忆补丁"]
-  ].map(([nodeName, summary]) => ({
-    nodeName,
-    status: "completed",
-    summary,
-    outputs: {}
-  }));
 }

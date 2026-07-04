@@ -6,6 +6,7 @@ from typing import Callable
 from uuid import UUID, uuid4
 
 from .schemas import (
+    AdversarialReview,
     DecisionCategory,
     DecisionOption,
     DecisionReport,
@@ -16,6 +17,7 @@ from .schemas import (
     RiskLevel,
     SafetyGate,
     ScoreCriterion,
+    SkillRef,
     WorkflowTraceStep,
 )
 
@@ -36,6 +38,8 @@ class DecisionWorkflowState:
     evidence: list[EvidenceItem] = field(default_factory=list)
     criteria: list[ScoreCriterion] = field(default_factory=list)
     options: list[DecisionOption] = field(default_factory=list)
+    skills: list[SkillRef] = field(default_factory=list)
+    adversarial_review: AdversarialReview | None = None
     safety_gate: SafetyGate | None = None
     default_action: str | None = None
     confidence: float | None = None
@@ -80,6 +84,8 @@ def build_workflow_report(
         safety_gate=state.safety_gate,
         action_plan=state.action_plan,
         overthrow_conditions=state.overthrow_conditions,
+        adversarial_review=state.adversarial_review,
+        skills=state.skills,
         memory_patch=state.memory_patch,
         workflow_trace=state.trace,
         created_at=state.created_at,
