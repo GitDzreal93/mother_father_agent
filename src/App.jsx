@@ -46,7 +46,13 @@ import {
   submitOutcomeReview
 } from "./api.js";
 
-const runSteps = ["读取长期记忆", "第一性原理拆解", "爸爸风险逆推", "妈妈正向推演", "综合裁决"];
+const RUN_STAGE_NODES = [
+  { label: "读取长期记忆", node: "LoadUserMemory" },
+  { label: "第一性原理拆解", node: "FirstPrinciplesFrame" },
+  { label: "爸爸风险逆推", node: "RationalFatherReview" },
+  { label: "妈妈正向推演", node: "EmotionalMotherReview" },
+  { label: "综合裁决", node: "SynthesizeDecision" }
+];
 
 function NavIcon({ children }) {
   return <span className="nav-icon">{children}</span>;
@@ -322,17 +328,27 @@ function GoalComposer({ goal, mode, onGoalChange, onModeChange, onRun }) {
   );
 }
 
-function RunStatus({ running }) {
+function RunStatus({ trace, running }) {
+  if (running) {
+    return (
+      <section className="agent-run" aria-label="运行状态">
+        <div className="run-step active"><span /> 正在生成决策报告…</div>
+      </section>
+    );
+  }
+  const steps = trace ?? [];
+  const traceNodes = new Set(steps.map((s) => s.nodeName));
+  const llmNodes = new Set(steps.filter((s) => s.outputs?.llm_used).map((s) => s.nodeName));
+  const stages = RUN_STAGE_NODES.filter((stage) => traceNodes.has(stage.node));
+  if (!stages.length) return null;
   return (
     <section className="agent-run" aria-label="运行状态">
-      {runSteps.map((step, index) => {
-        const state = running ? (index < 3 ? "done" : index === 3 ? "active" : "") : (index < 2 ? "done" : index === 2 ? "active" : "");
-        return (
-          <div className={`run-step ${state}`} key={step}>
-            <span /> {step}
-          </div>
-        );
-      })}
+      {stages.map((stage) => (
+        <div className="run-step done" key={stage.node}>
+          <span /> {stage.label}
+          {llmNodes.has(stage.node) ? <span className="llm-tag">LLM</span> : null}
+        </div>
+      ))}
     </section>
   );
 }
@@ -449,6 +465,16 @@ function EmptyState() {
       <ClipboardCheck />
       <h2>还没有决策</h2>
       <p>在上方输入你的真实目标（例如「帮我判断是否应该换工作」），点「运行决策」，爸爸和妈妈两个视角会替你把决定做清楚。</p>
+    </section>
+  );
+}
+
+function ComposePlaceholder() {
+  return (
+    <section className="report-main empty-state">
+      <ClipboardCheck />
+      <h2>开始一个新决策</h2>
+      <p>在上方输入目标，点「运行决策」。生成后还会弹出几个补充问题让你确认，回答后报告会据此更新。</p>
     </section>
   );
 }
@@ -1032,6 +1058,7 @@ export function App() {
   const [mother, setMother] = useState(76);
   const [running, setRunning] = useState(false);
   const [draftDecision, setDraftDecision] = useState(null);
+  const [composing, setComposing] = useState(false);
   const [apiStatus, setApiStatus] = useState("连接后端中");
   const [reportVersions, setReportVersions] = useState([]);
   const [reportDiff, setReportDiff] = useState(null);
@@ -1071,13 +1098,14 @@ export function App() {
     refreshPendingMemoryPatches();
   }, []);
 
-  const selectedDecision = draftDecision ?? decisions[activeDecision] ?? null;
+  const selectedDecision = composing ? null : (draftDecision ?? decisions[activeDecision] ?? null);
   const confidence = useMemo(() => {
     if (!selectedDecision) return 0;
     return selectedDecision.confidence ?? 0;
   }, [selectedDecision]);
 
   function selectDecision(index) {
+    setComposing(false);
     setActiveDecision(index);
     setDraftDecision(null);
     setMemoryActionStatus("");
@@ -1144,6 +1172,7 @@ export function App() {
   }, [selectedDecision?.id]);
 
   function createNewDecision() {
+    setComposing(true);
     setGoal("");
     setDraftDecision(null);
     setMemoryActionStatus("");
@@ -1159,6 +1188,7 @@ export function App() {
     setRunning(true);
     try {
       const created = await createDecision(cleanGoal, mode, llmConfig);
+      setComposing(false);
       setDecisions((items) => [created, ...items]);
       setActiveDecision(0);
       setDraftDecision(null);
@@ -1341,9 +1371,9 @@ export function App() {
         ) : (
           <>
             <GoalComposer goal={goal} mode={mode} onGoalChange={setGoal} onModeChange={setMode} onRun={runDecision} />
-            <RunStatus running={running} />
+            <RunStatus trace={selectedDecision?.workflowTrace} running={running} />
             <section className="report-layout">
-              {selectedDecision ? (
+              {!composing && selectedDecision ? (
                 <>
                   <Report
                     decision={selectedDecision}
@@ -1376,6 +1406,8 @@ export function App() {
                     onRejectPatchById={(patchId) => applyMemoryPatchById(patchId, "reject")}
                   />
                 </>
+              ) : composing ? (
+                <ComposePlaceholder />
               ) : (
                 <EmptyState />
               )}
