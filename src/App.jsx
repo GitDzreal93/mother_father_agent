@@ -45,6 +45,9 @@ import {
   submitClarifications,
   submitOutcomeReview
 } from "./api.js";
+import appIcon from "../assets/icon.png";
+import babaSticker from "../assets/baba.png";
+import mamaSticker from "../assets/mama.png";
 
 const RUN_STAGE_NODES = [
   { label: "读取长期记忆", node: "LoadUserMemory" },
@@ -58,7 +61,7 @@ function NavIcon({ children }) {
   return <span className="nav-icon">{children}</span>;
 }
 
-function Sidebar({ activeDecision, onSelectDecision, decisions, view, onViewChange }) {
+export function Sidebar({ activeDecision, onSelectDecision, decisions, view, onViewChange }) {
   const navItems = [
     { id: "decision", label: "决策", icon: <ClipboardCheck /> },
     { id: "memory", label: "记忆", icon: <MemoryStick /> },
@@ -68,7 +71,9 @@ function Sidebar({ activeDecision, onSelectDecision, decisions, view, onViewChan
   return (
     <aside className="rail" aria-label="主导航">
       <div className="brand">
-        <div className="brand-mark">MF</div>
+        <div className="brand-mark">
+          <img src={appIcon} alt="Mother Father 图标" />
+        </div>
         <div>
           <div className="brand-name">Mother Father</div>
           <div className="brand-subtitle">Decision Agent</div>
@@ -353,22 +358,97 @@ function RunStatus({ trace, running }) {
   );
 }
 
-function PersonaCard({ kind, persona }) {
+function PersonaDetailModal({ kind, persona, onClose }) {
+  const isFather = kind === "father";
+  const title = isFather ? "爸爸理性视角" : "妈妈感性视角";
+  const sticker = isFather ? babaSticker : mamaSticker;
+  const stickerAlt = isFather ? "爸爸贴纸" : "妈妈贴纸";
+  const titleId = `${kind}-persona-title`;
+  const method = isFather
+    ? "先把目标拆到不可再拆，再从失败结果、机会成本和证据质量倒推。"
+    : "先承认真实感受和期待，再顺着更满意的生活状态向前推演。";
+
   return (
-    <section className={`persona-card ${kind}`}>
-      <div className="persona-head">
-        <div>
-          <span className="label">{kind === "father" ? "爸爸理性视角" : "妈妈感性视角"}</span>
-          <h3>{persona.title}</h3>
+    <div className="modal-overlay" onClick={onClose}>
+      <section
+        className={`modal persona-modal ${kind}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <img className="persona-sticker" src={sticker} alt={stickerAlt} />
+        <div className="modal-head persona-modal-head">
+          <div>
+            <div className="kicker"><Brain /> {title}</div>
+            <h2 id={titleId}>{persona.title}</h2>
+          </div>
+          <button className="icon-button" onClick={onClose} type="button" aria-label="关闭"><X /></button>
         </div>
-        <span className="stance">{persona.stance}</span>
-      </div>
-      <ul>
-        {persona.bullets.map((bullet) => (
-          <li key={bullet}>{bullet}</li>
-        ))}
-      </ul>
-    </section>
+        <p className="modal-sub">{method}</p>
+        <div className="persona-dialog-body">
+          <div className="persona-dialog-statement">
+            <span className="label">当前立场</span>
+            <strong>{persona.stance}</strong>
+          </div>
+          <div className="persona-dialog-list">
+            <span className="label">判断依据</span>
+            <ul>
+              {persona.bullets.map((bullet) => (
+                <li key={bullet}>{bullet}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+export function PersonaCard({ kind, persona }) {
+  const [detailOpen, setDetailOpen] = useState(false);
+  const isFather = kind === "father";
+  const label = isFather ? "爸爸理性视角" : "妈妈感性视角";
+  const sticker = isFather ? babaSticker : mamaSticker;
+  const stickerAlt = isFather ? "爸爸视角贴纸" : "妈妈视角贴纸";
+
+  function handleKeyDown(event) {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      setDetailOpen(true);
+    }
+  }
+
+  return (
+    <>
+      <section className={`persona-card ${kind}`}>
+        <img className="persona-card-sticker" src={sticker} alt={stickerAlt} />
+        <div
+          className="persona-card-trigger"
+          role="button"
+          tabIndex={0}
+          aria-label={`打开${label}详情`}
+          onClick={() => setDetailOpen(true)}
+          onKeyDown={handleKeyDown}
+        >
+          <div className="persona-head">
+            <div>
+              <span className="label">{label}</span>
+              <h3>{persona.title}</h3>
+            </div>
+            <span className="stance">{persona.stance}</span>
+          </div>
+          <ul>
+            {persona.bullets.map((bullet) => (
+              <li key={bullet}>{bullet}</li>
+            ))}
+          </ul>
+        </div>
+      </section>
+      {detailOpen ? (
+        <PersonaDetailModal kind={kind} persona={persona} onClose={() => setDetailOpen(false)} />
+      ) : null}
+    </>
   );
 }
 

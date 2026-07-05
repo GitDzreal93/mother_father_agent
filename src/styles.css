@@ -990,10 +990,91 @@ textarea { font-size: 14px; line-height: 1.5; }
 
 /* ---- Persona cards: hairline, label distinguishes (not color) ---- */
 .persona-card.father, .persona-card.mother { border-color: var(--line); }
-.persona-card { padding: 13px; }
+.persona-card {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+}
+.persona-card-trigger {
+  min-height: 100%;
+  padding: 13px 13px 13px 92px;
+  outline: 0;
+  transition: background 160ms ease, transform 160ms ease;
+}
+.persona-card-trigger:hover,
+.persona-card-trigger:focus-visible {
+  background: rgba(255, 255, 255, 0.66);
+}
+.persona-card-trigger:active {
+  transform: translateY(1px);
+}
 .persona-card .label { color: var(--dim); }
 .stance { background: var(--surface-2); color: var(--muted); font-size: 11px; padding: 3px 8px; border-radius: 3px; }
 .persona-card ul { color: var(--text); margin-top: 10px; font-size: 13px; line-height: 1.55; }
+.persona-card-sticker {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.12));
+  pointer-events: none;
+  z-index: 1;
+}
+.persona-modal {
+  position: relative;
+  overflow: visible;
+  width: min(560px, 100%);
+  padding-top: 26px;
+}
+.persona-sticker {
+  position: absolute;
+  top: -34px;
+  left: 18px;
+  width: 94px;
+  height: 94px;
+  object-fit: contain;
+  filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.16));
+  pointer-events: none;
+}
+.persona-modal-head {
+  min-height: 82px;
+  padding-left: 112px;
+}
+.persona-modal.father {
+  border-color: rgba(201, 100, 66, 0.36);
+}
+.persona-modal.mother {
+  border-color: rgba(63, 107, 60, 0.28);
+}
+.persona-dialog-body {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+.persona-dialog-statement,
+.persona-dialog-list {
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: rgba(248, 244, 235, 0.62);
+  padding: 13px;
+}
+.persona-dialog-statement {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.persona-dialog-statement strong {
+  color: var(--text);
+}
+.persona-dialog-list ul {
+  margin: 9px 0 0;
+  padding-left: 18px;
+  color: #6a5f4f;
+  line-height: 1.62;
+}
 
 /* ---- Matrix ---- */
 .matrix-row { background: #fff; color: var(--text); font-size: 12.5px; border: 1px solid transparent; }
@@ -1095,6 +1176,13 @@ textarea { font-size: 14px; line-height: 1.5; }
 
 /* brand */
 .brand-mark { border: 1px solid var(--line); background: var(--surface-2); color: var(--text); }
+.brand-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 7px;
+  display: block;
+}
 
 /* banner with action button: span takes space, button sits right */
 .llm-banner span { flex: 1 1 auto; line-height: 1.45; }
