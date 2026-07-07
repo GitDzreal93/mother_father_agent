@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ComponentType } from "react";
 import {
   AlertTriangle,
   Brain,
@@ -14,6 +14,7 @@ import {
   MemoryStick,
   Play,
   Plus,
+  Trash2,
   GitBranch,
   HelpCircle,
   Settings,
@@ -27,6 +28,7 @@ import {
 import {
   approveMemoryPatch,
   createDecision,
+  deleteDecision,
   DEFAULT_LLM_CONFIG,
   fetchDecisions,
   fetchEvalCases,
@@ -44,10 +46,12 @@ import {
   saveLLMConfig,
   submitClarifications,
   submitOutcomeReview
-} from "./api.js";
-import appIcon from "../assets/icon.png";
-import babaSticker from "../assets/baba.png";
-import mamaSticker from "../assets/mama.png";
+} from "./api";
+// Sticker / icon assets — served pre-resized from /public (≈100KB each) so the
+// UI doesn't load the 2MB originals from /assets on every render.
+const appIcon = "/favicon.png";
+const babaSticker = "/baba.png";
+const mamaSticker = "/mama.png";
 
 const RUN_STAGE_NODES = [
   { label: "读取长期记忆", node: "LoadUserMemory" },
@@ -61,7 +65,7 @@ function NavIcon({ children }) {
   return <span className="nav-icon">{children}</span>;
 }
 
-export function Sidebar({ activeDecision, onSelectDecision, decisions, view, onViewChange }) {
+export function Sidebar({ activeDecision, onSelectDecision, onDeleteDecision, decisions, view, onViewChange }) {
   const navItems = [
     { id: "decision", label: "决策", icon: <ClipboardCheck /> },
     { id: "memory", label: "记忆", icon: <MemoryStick /> },
@@ -98,18 +102,39 @@ export function Sidebar({ activeDecision, onSelectDecision, decisions, view, onV
         <div className="section-title">最近决策</div>
         <div className="decision-list">
           {decisions.map((decision, index) => (
-            <button
+            <div
               className={`decision-button ${index === activeDecision ? "active" : ""}`}
-              key={decision.title}
+              key={decision.id ?? decision.title}
               onClick={() => onSelectDecision(index)}
-              type="button"
+              role="button"
+              tabIndex={0}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  onSelectDecision(index);
+                }
+              }}
             >
-              <div className="decision-title">{decision.title}</div>
-              <div className="decision-meta">
-                <span>{decision.type}</span>
-                <span>{decision.status}</span>
+              <div className="decision-button-main">
+                <div className="decision-title">{decision.title}</div>
+                <div className="decision-meta">
+                  <span>{decision.type}</span>
+                  <span>{decision.status}</span>
+                </div>
               </div>
-            </button>
+              <button
+                className="decision-delete"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onDeleteDecision(decision, index);
+                }}
+                title="删除这条决策"
+                type="button"
+                aria-label={`删除决策：${decision.title}`}
+              >
+                <Trash2 />
+              </button>
+            </div>
           ))}
         </div>
       </section>
@@ -301,7 +326,7 @@ function GoalComposer({ goal, mode, onGoalChange, onModeChange, onRun }) {
     <section className="goal-composer" aria-label="目标输入">
       <div className="goal-input-wrap">
         <textarea
-          rows="2"
+          rows={2}
           value={goal}
           onChange={(event) => onGoalChange(event.target.value)}
           placeholder="输入目标，例如：帮我判断是否应该买 Mac mini M4，主要用于前端开发，预算有限。"
@@ -700,17 +725,17 @@ function OutcomeReviewPanel({ decision, outcomeReviews, outcomeStatus, onRecordF
         <div className="outcome-card">
           <span className="label">最终选择</span>
           <input value={choice} onChange={(event) => setChoice(event.target.value)} placeholder="例如：等待 14 天后再买" />
-          <textarea value={choiceNotes} onChange={(event) => setChoiceNotes(event.target.value)} rows="2" placeholder="记录选择理由或当时状态" />
+          <textarea value={choiceNotes} onChange={(event) => setChoiceNotes(event.target.value)} rows={2} placeholder="记录选择理由或当时状态" />
           <button className="ghost-button full" type="button" onClick={() => onRecordFinalChoice(choice, choiceNotes)}>
             记录最终选择
           </button>
         </div>
         <div className="outcome-card">
           <span className="label">结果复盘</span>
-          <textarea value={outcomeSummary} onChange={(event) => setOutcomeSummary(event.target.value)} rows="2" placeholder="结果怎样？有没有后悔？" />
+          <textarea value={outcomeSummary} onChange={(event) => setOutcomeSummary(event.target.value)} rows={2} placeholder="结果怎样？有没有后悔？" />
           <div className="score-row">
-            <label>满意度 <input type="number" min="1" max="5" value={satisfactionScore} onChange={(event) => setSatisfactionScore(event.target.value)} /></label>
-            <label>后悔度 <input type="number" min="1" max="5" value={regretScore} onChange={(event) => setRegretScore(event.target.value)} /></label>
+            <label>满意度 <input type="number" min="1" max="5" value={satisfactionScore} onChange={(event) => setSatisfactionScore(Number(event.target.value))} /></label>
+            <label>后悔度 <input type="number" min="1" max="5" value={regretScore} onChange={(event) => setRegretScore(Number(event.target.value))} /></label>
           </div>
           <input value={lesson} onChange={(event) => setLesson(event.target.value)} placeholder="沉淀一条教训" />
           <button className="primary-button full" type="button" onClick={submitReview}>
@@ -752,7 +777,7 @@ function Inspector({
   onRejectPatchById
 }) {
   const [expandedNode, setExpandedNode] = useState(null);
-  const tabs = [
+  const tabs: Array<[string, string, ComponentType<any>]> = [
     ["personas", "人格", Brain],
     ["workflow", "流程", GitBranch],
     ["versions", "版本", Layers],
@@ -964,7 +989,7 @@ function fieldLabel(field) {
   return labels[field] ?? field;
 }
 
-function MetricCard({ label, value, tone }) {
+function MetricCard({ label, value, tone = "" }) {
   return (
     <div className={`metric-card ${tone ?? ""}`}>
       <span className="label">{label}</span>
@@ -1193,6 +1218,40 @@ export function App() {
     if (decisions[index]) setGoal(`目标：${decisions[index].title}`);
   }
 
+  async function handleDeleteDecision(decision, index) {
+    if (!decision?.id || String(decision.id).startsWith("fallback") || decision.id === "draft") {
+      setApiStatus("只能删除已保存到后端的决策。");
+      return;
+    }
+    const confirmed = window.confirm(`删除这条决策及其报告历史？\n\n${decision.title}`);
+    if (!confirmed) return;
+    try {
+      await deleteDecision(decision.id);
+      const nextDecisions = decisions.filter((item) => item.id !== decision.id);
+      setDecisions(nextDecisions);
+      setDraftDecision(null);
+      setComposing(false);
+      setMemoryActionStatus("");
+      setOutcomeStatus("");
+      setReportVersions([]);
+      setReportDiff(null);
+      setOutcomeReviews([]);
+      await refreshPendingMemoryPatches();
+      await refreshMemoryItems();
+      if (nextDecisions.length) {
+        const nextIndex = Math.min(index, nextDecisions.length - 1);
+        setActiveDecision(nextIndex);
+        setGoal(`目标：${nextDecisions[nextIndex].title}`);
+      } else {
+        setActiveDecision(0);
+        setGoal("");
+      }
+      setApiStatus("决策已删除");
+    } catch {
+      setApiStatus("删除失败，请确认后端已启动");
+    }
+  }
+
   function changeView(nextView) {
     if (nextView === "memory") {
       setView("decision");
@@ -1414,6 +1473,7 @@ export function App() {
         activeDecision={activeDecision}
         decisions={decisions}
         onSelectDecision={selectDecision}
+        onDeleteDecision={handleDeleteDecision}
         view={view}
         onViewChange={changeView}
       />

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import JSON, String, create_engine, select
+from sqlalchemy import JSON, String, create_engine, delete, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from .decision_engine import build_decision, build_report
@@ -156,6 +156,28 @@ class DatabaseDecisionStore:
                 )
             )
             session.commit()
+
+    def delete_decision(self, decision_id: UUID) -> bool:
+        decision_key = str(decision_id)
+        with self.session_factory() as session:
+            record = session.get(DecisionRecord, decision_key)
+            if record is None:
+                return False
+
+            memory_item_records = session.scalars(select(MemoryItemRecord)).all()
+            for memory_record in memory_item_records:
+                item = MemoryItem.model_validate(memory_record.payload)
+                evidence_ids = {str(item_id) for item_id in item.evidence_decision_ids}
+                if decision_key in evidence_ids:
+                    session.delete(memory_record)
+
+            session.execute(delete(ReportRecord).where(ReportRecord.decision_id == decision_key))
+            session.execute(delete(FeedbackRecord).where(FeedbackRecord.decision_id == decision_key))
+            session.execute(delete(OutcomeReviewRecord).where(OutcomeReviewRecord.decision_id == decision_key))
+            session.execute(delete(MemoryPatchRecord).where(MemoryPatchRecord.decision_id == decision_key))
+            session.delete(record)
+            session.commit()
+            return True
 
     def record_final_choice(self, decision_id: UUID, request: FinalChoiceRequest) -> Decision:
         decision = self.get_decision(decision_id)

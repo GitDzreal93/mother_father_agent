@@ -5,25 +5,10 @@
   "type": "module",
   "scripts": {
     "setup:api": "python3 -m venv .venv && .venv/bin/python -m pip install -r backend/requirements.txt",
+    "setup:frontend": "npm --prefix frontend install",
     "api": ".venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000",
-    "dev": "vite --host 127.0.0.1",
-    "test": "vitest run --environment jsdom",
-    "build": "vite build",
-    "preview": "vite preview --host 127.0.0.1"
-  },
-  "dependencies": {
-    "@vitejs/plugin-react": "^4.3.4",
-    "lucide-react": "^0.468.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "typescript": "^5.7.2",
-    "vite": "^6.0.7"
-  },
-  "devDependencies": {
-    "@testing-library/dom": "^10.4.1",
-    "@testing-library/jest-dom": "^6.9.1",
-    "@testing-library/react": "^16.3.2",
-    "jsdom": "^29.1.1",
-    "vitest": "^4.1.9"
+    "dev": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "preview": "npm --prefix frontend run preview"
   }
 }

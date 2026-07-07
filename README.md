@@ -4,7 +4,7 @@
 
 ## 当前形态
 
-- 前端：React + Vite，Codex 桌面端风格的三栏 Agent 工作台，含 **LLM 设置面板（前端可配置）**。
+- 前端：`frontend/` 下的 React + TypeScript + TailwindCSS + Vite，Codex 桌面端风格的三栏 Agent 工作台，含 **LLM 设置面板（前端可配置）**。
 - 后端：FastAPI，提供决策、报告、反馈、人格偏好、技能、评估接口。
 - 决策引擎：**真正的 LangGraph `StateGraph`**（`backend/app/graph.py`），13 个节点顺序串联；其中第一性原理、爸爸视角、妈妈视角、反方审查、综合裁决 5 个节点优先调用 LLM，无 LLM 时自动回退到启发式。
 - LLM：默认接入 **DeepSeek**（OpenAI 兼容接口），也可填任意兼容端点；API key / base_url / model / temperature 全部在前端配置，存浏览器 localStorage，随请求体传给后端，不落盘。
@@ -42,6 +42,17 @@ DATABASE_URL=postgresql+psycopg://user:password@localhost:5432/mother_father npm
 启动前端：
 
 ```bash
+npm run setup:frontend
+```
+
+```bash
+npm run dev -- --port 5173
+```
+
+也可以直接进入前端目录运行：
+
+```bash
+cd frontend
 npm run dev -- --port 5173
 ```
 
@@ -59,6 +70,7 @@ GET  /api/health
 GET  /api/decisions
 POST /api/decisions
 GET  /api/decisions/{decision_id}
+DELETE /api/decisions/{decision_id}
 POST /api/decisions/{decision_id}/final-choice
 POST /api/decisions/{decision_id}/outcome-review
 GET  /api/decisions/{decision_id}/outcome-reviews

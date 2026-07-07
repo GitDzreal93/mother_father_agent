@@ -63,6 +63,13 @@ def get_decision(decision_id: UUID) -> Decision:
     return decision
 
 
+@app.delete("/api/decisions/{decision_id}")
+def delete_decision(decision_id: UUID) -> dict[str, str]:
+    if not store.delete_decision(decision_id):
+        raise HTTPException(status_code=404, detail="Decision not found")
+    return {"status": "deleted"}
+
+
 @app.get("/api/reports/{decision_id}/latest", response_model=DecisionReport)
 def get_latest_report(decision_id: UUID) -> DecisionReport:
     decision = store.get_decision(decision_id)

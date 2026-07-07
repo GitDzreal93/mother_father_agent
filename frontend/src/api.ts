@@ -71,8 +71,16 @@ export async function fetchDecisions() {
   return payload.map(fromApiDecision);
 }
 
+export async function deleteDecision(decisionId) {
+  const response = await fetch(`${API_BASE}/api/decisions/${decisionId}`, { method: "DELETE" });
+  if (!response.ok) {
+    throw new Error(`Failed to delete decision: ${response.status}`);
+  }
+  return response.json();
+}
+
 export async function createDecision(goal, mode, llmConfig) {
-  const body = { goal, mode };
+  const body: any = { goal, mode };
   const cfg = llmConfigForRequest(llmConfig);
   if (cfg) body.llm_config = cfg;
   const response = await fetch(`${API_BASE}/api/decisions`, {
@@ -87,7 +95,7 @@ export async function createDecision(goal, mode, llmConfig) {
 }
 
 export async function recalculateReport(decisionId, fatherStrictness, motherWarmth, llmConfig) {
-  const body = { father_strictness: fatherStrictness, mother_warmth: motherWarmth };
+  const body: any = { father_strictness: fatherStrictness, mother_warmth: motherWarmth };
   const cfg = llmConfigForRequest(llmConfig);
   if (cfg) body.llm_config = cfg;
   const response = await fetch(`${API_BASE}/api/reports/${decisionId}/recalculate`, {
@@ -165,7 +173,7 @@ export async function recordFinalChoice(decisionId, choice, notes) {
 }
 
 export async function submitClarifications(decisionId, answers, llmConfig) {
-  const body = {
+  const body: any = {
     answers: answers.map((a) => ({ id: a.id, selected_key: a.selectedKey, user_text: a.userText || null }))
   };
   const cfg = llmConfigForRequest(llmConfig);
@@ -359,7 +367,7 @@ function fromApiDiff(diff) {
   return {
     fromVersion: diff.from_version,
     toVersion: diff.to_version,
-    changes: Object.entries(diff.changes ?? {}).map(([field, value]) => ({
+    changes: Object.entries(diff.changes ?? {}).map(([field, value]: [string, any]) => ({
       field,
       from: value.from,
       to: value.to
