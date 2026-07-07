@@ -1,4 +1,5 @@
 .superpowers/
+.env
 node_modules/
 dist/
 .venv/

@@ -6,7 +6,7 @@
   "scripts": {
     "setup:api": "python3 -m venv .venv && .venv/bin/python -m pip install -r backend/requirements.txt",
     "setup:frontend": "npm --prefix frontend install",
-    "api": ".venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000",
+    "api": "set -a; [ -f .env ] && . ./.env; set +a; .venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000",
     "dev": "npm --prefix frontend run dev",
     "build": "npm --prefix frontend run build",
     "preview": "npm --prefix frontend run preview"

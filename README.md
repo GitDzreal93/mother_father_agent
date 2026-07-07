@@ -8,7 +8,7 @@
 - 后端：FastAPI，提供决策、报告、反馈、人格偏好、技能、评估接口。
 - 决策引擎：**真正的 LangGraph `StateGraph`**（`backend/app/graph.py`），13 个节点顺序串联；其中第一性原理、爸爸视角、妈妈视角、反方审查、综合裁决 5 个节点优先调用 LLM，无 LLM 时自动回退到启发式。
 - LLM：默认接入 **DeepSeek**（OpenAI 兼容接口），也可填任意兼容端点；API key / base_url / model / temperature 全部在前端配置，存浏览器 localStorage，随请求体传给后端，不落盘。
-- 数据层：SQLAlchemy 持久化 Store，默认使用本地 SQLite；设置 `DATABASE_URL` 后可切换到 PostgreSQL。
+- 数据层：SQLAlchemy 持久化 Store，本地默认通过 `.env` 连接 Docker PostgreSQL；未设置 `DATABASE_URL` 时会回退到 SQLite。
 
 ### LLM 配置（前端可配置）
 
@@ -33,11 +33,13 @@ npm run setup:api
 npm run api
 ```
 
-默认数据库文件在 `data/mother_father.db`，已加入 `.gitignore`。如需使用 PostgreSQL：
+当前本地数据库使用 Docker PostgreSQL，连接配置写在不提交的 `.env`：
 
 ```bash
-DATABASE_URL=postgresql+psycopg://user:password@localhost:5432/mother_father npm run api
+DATABASE_URL=postgresql+psycopg://admin:<url-encoded-password>@localhost:5432/mfa?sslmode=disable
 ```
+
+密码中的特殊字符需要做 URL 编码，例如 `@` 要写成 `%40`。未设置 `DATABASE_URL` 时，后端会回退到 `data/mother_father.db` SQLite 文件。
 
 启动前端：
 

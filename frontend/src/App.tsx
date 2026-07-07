@@ -61,6 +61,15 @@ const RUN_STAGE_NODES = [
   { label: "综合裁决", node: "SynthesizeDecision" }
 ];
 
+const STARTER_PROMPTS = [
+  "我应该继续做现在这份工作，还是开始找新机会？",
+  "帮我判断这笔消费值不值得买，预算有限但很想要",
+  "我要不要搬到离公司更近的地方？",
+  "帮我决定是否应该开始一段新的合作",
+  "我该先处理健康、收入，还是关系里的问题？",
+  "这个周末要不要回家陪家人？"
+];
+
 function NavIcon({ children }) {
   return <span className="nav-icon">{children}</span>;
 }
@@ -321,9 +330,9 @@ function SettingsModal({ config, onClose, onSave }) {
   );
 }
 
-function GoalComposer({ goal, mode, onGoalChange, onModeChange, onRun }) {
+function GoalComposer({ goal, mode, onGoalChange, onModeChange, onRun, variant = "inline" }) {
   return (
-    <section className="goal-composer" aria-label="目标输入">
+    <section className={`goal-composer ${variant === "dock" ? "dock" : "inline"}`} aria-label="目标输入">
       <div className="goal-input-wrap">
         <textarea
           rows={2}
@@ -353,6 +362,25 @@ function GoalComposer({ goal, mode, onGoalChange, onModeChange, onRun }) {
             <span className="button-content"><Play /> 运行决策</span>
           </button>
         </div>
+      </div>
+    </section>
+  );
+}
+
+function DecisionHomeIntro({ onUsePrompt }) {
+  return (
+    <section className="decision-home-intro" aria-label="新决策推荐">
+      <div className="home-logo">
+        <img src={appIcon} alt="Mother Father" />
+      </div>
+      <h2>有什么决定要爸爸妈妈帮你想清楚？</h2>
+      <p>把目标、犹豫点和限制条件丢进来。爸爸会逆推风险，妈妈会顺着真实需求往前推，最后给你一份可执行的决策报告。</p>
+      <div className="starter-prompts" aria-label="推荐问题">
+        {STARTER_PROMPTS.map((prompt) => (
+          <button key={prompt} type="button" onClick={() => onUsePrompt(prompt)}>
+            {prompt}
+          </button>
+        ))}
       </div>
     </section>
   );
@@ -1467,6 +1495,17 @@ export function App() {
     }
   }
 
+  function useStarterPrompt(prompt) {
+    setComposing(true);
+    setDraftDecision(null);
+    setGoal(prompt);
+    window.requestAnimationFrame(() => {
+      document.querySelector<HTMLTextAreaElement>(".goal-composer textarea")?.focus();
+    });
+  }
+
+  const showDecisionHome = view === "decision" && (composing || !selectedDecision);
+
   return (
     <div className="shell">
       <Sidebar
@@ -1509,50 +1548,57 @@ export function App() {
         ) : view === "skills" ? (
           <SkillsPanel />
         ) : (
-          <>
-            <GoalComposer goal={goal} mode={mode} onGoalChange={setGoal} onModeChange={setMode} onRun={runDecision} />
-            <RunStatus trace={selectedDecision?.workflowTrace} running={running} />
-            <section className="report-layout">
-              {!composing && selectedDecision ? (
-                <>
-                  <Report
-                    decision={selectedDecision}
-                    confidence={confidence}
-                    outcomeReviews={outcomeReviews}
-                    outcomeStatus={outcomeStatus}
-                    hasLlmConfig={hasLlmConfig}
-                    onRegenerate={regenerateWithLLM}
-                    regenerating={regenerating}
-                    onOpenClarify={() => setClarifyOpen(true)}
-                    onRecordFinalChoice={handleRecordFinalChoice}
-                    onSubmitOutcomeReview={handleSubmitOutcomeReview}
-                  />
-                  <Inspector
-                    activeTab={activeTab}
-                    onTabChange={setActiveTab}
-                    father={father}
-                    mother={mother}
-                    onFatherChange={(value) => updatePersona(value, mother)}
-                    onMotherChange={(value) => updatePersona(father, value)}
-                    decision={selectedDecision}
-                    versions={reportVersions}
-                    versionDiff={reportDiff}
-                    memoryItems={memoryItems}
-                    pendingMemoryPatches={pendingMemoryPatches}
-                    memoryActionStatus={memoryActionStatus}
-                    onApproveMemoryPatch={() => applyMemoryPatch("approve")}
-                    onRejectMemoryPatch={() => applyMemoryPatch("reject")}
-                    onApprovePatchById={(patchId) => applyMemoryPatchById(patchId, "approve")}
-                    onRejectPatchById={(patchId) => applyMemoryPatchById(patchId, "reject")}
-                  />
-                </>
-              ) : composing ? (
-                <ComposePlaceholder />
-              ) : (
-                <EmptyState />
-              )}
+          showDecisionHome ? (
+            <section className="decision-home">
+              <DecisionHomeIntro onUsePrompt={useStarterPrompt} />
+              <RunStatus trace={selectedDecision?.workflowTrace} running={running} />
+              <GoalComposer
+                goal={goal}
+                mode={mode}
+                onGoalChange={setGoal}
+                onModeChange={setMode}
+                onRun={runDecision}
+                variant="dock"
+              />
             </section>
-          </>
+          ) : (
+            <>
+              <GoalComposer goal={goal} mode={mode} onGoalChange={setGoal} onModeChange={setMode} onRun={runDecision} />
+              <RunStatus trace={selectedDecision?.workflowTrace} running={running} />
+              <section className="report-layout">
+                <Report
+                  decision={selectedDecision}
+                  confidence={confidence}
+                  outcomeReviews={outcomeReviews}
+                  outcomeStatus={outcomeStatus}
+                  hasLlmConfig={hasLlmConfig}
+                  onRegenerate={regenerateWithLLM}
+                  regenerating={regenerating}
+                  onOpenClarify={() => setClarifyOpen(true)}
+                  onRecordFinalChoice={handleRecordFinalChoice}
+                  onSubmitOutcomeReview={handleSubmitOutcomeReview}
+                />
+                <Inspector
+                  activeTab={activeTab}
+                  onTabChange={setActiveTab}
+                  father={father}
+                  mother={mother}
+                  onFatherChange={(value) => updatePersona(value, mother)}
+                  onMotherChange={(value) => updatePersona(father, value)}
+                  decision={selectedDecision}
+                  versions={reportVersions}
+                  versionDiff={reportDiff}
+                  memoryItems={memoryItems}
+                  pendingMemoryPatches={pendingMemoryPatches}
+                  memoryActionStatus={memoryActionStatus}
+                  onApproveMemoryPatch={() => applyMemoryPatch("approve")}
+                  onRejectMemoryPatch={() => applyMemoryPatch("reject")}
+                  onApprovePatchById={(patchId) => applyMemoryPatchById(patchId, "approve")}
+                  onRejectPatchById={(patchId) => applyMemoryPatchById(patchId, "reject")}
+                />
+              </section>
+            </>
+          )
         )}
       </main>
     </div>
